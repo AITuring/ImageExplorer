@@ -1677,11 +1677,7 @@ impl OperationManager {
                                 crate::cache::invalidate_dir_cache(&parent.to_string_lossy());
                             }
                             crate::cache::invalidate_dir_cache(dest);
-                            let _ = self.mark_item_resolved(&id, item_index);
-                            self.update(app, &id, |snapshot| {
-                                snapshot.completed_items =
-                                    snapshot.completed_items.saturating_add(1);
-                            });
+                            self.complete_item(app, &id, item_index, 0, false, None);
                             continue;
                         }
                         Err(error) => {
