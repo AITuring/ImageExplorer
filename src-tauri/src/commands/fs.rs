@@ -2439,6 +2439,147 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
+fn unique_alias_path(source: &Path) -> Result<PathBuf, String> {
+    let parent = source
+        .parent()
+        .ok_or_else(|| format!("Cannot determine parent directory for {}", source.display()))?;
+    let name = source
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("Invalid file name for {}", source.display()))?;
+    let base_candidate = parent.join(format!("{name} alias"));
+    if !path_exists(&base_candidate) {
+        return Ok(base_candidate);
+    }
+    for index in 2..=10_000 {
+        let candidate = parent.join(format!("{name} alias {index}"));
+        if !path_exists(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "Unable to allocate unique alias path for {}",
+        source.display()
+    ))
+}
+
+fn create_alias_blocking(source_path: &Path) -> Result<String, String> {
+    if !path_exists(source_path) {
+        return Err(format!("Source path does not exist: {}", source_path.display()));
+    }
+    let dest_path = unique_alias_path(source_path)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_create_alias(
+                source_path: *const std::os::raw::c_char,
+                dest_path: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> std::ffi::c_int;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+
+        let c_src = std::ffi::CString::new(source_path.to_string_lossy().as_ref())
+            .map_err(|_| "Source path contains an interior NUL byte".to_string())?;
+        let c_dst = std::ffi::CString::new(dest_path.to_string_lossy().as_ref())
+            .map_err(|_| "Destination path contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe {
+            imageexplorer_create_alias(c_src.as_ptr(), c_dst.as_ptr(), &mut error_ptr)
+        };
+        if ok == 0 {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                format!("Failed to create alias for {}", source_path.display())
+            };
+            return Err(message);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(source_path, &dest_path)
+                .map_err(|error| format!("Failed to create alias: {error}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            return Err("Creating Finder aliases is not supported on this platform".to_string());
+        }
+    }
+
+    if let Some(parent) = dest_path.parent() {
+        crate::cache::invalidate_dir_cache(&parent.to_string_lossy());
+    }
+    Ok(dest_path.to_string_lossy().to_string())
+}
+
+/// Create a native macOS Finder alias alongside the source item.
+#[tauri::command]
+pub async fn create_alias(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || create_alias_blocking(Path::new(&path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn delete_permanently_blocking(paths: Vec<String>) -> Result<Vec<String>, String> {
+    let mut deleted = Vec::with_capacity(paths.len());
+    let mut parents = std::collections::HashSet::new();
+
+    for raw_path in paths {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() || trimmed == "/" {
+            return Err("Refusing to permanently delete root or empty path".to_string());
+        }
+        let target = Path::new(trimmed);
+        let metadata = match fs::symlink_metadata(target) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!("Failed to inspect {}: {error}", target.display()));
+            }
+        };
+
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() || file_type.is_file() {
+            fs::remove_file(target)
+                .map_err(|error| format!("Failed to delete {}: {error}", target.display()))?;
+        } else if file_type.is_dir() {
+            fs::remove_dir_all(target)
+                .map_err(|error| format!("Failed to delete {}: {error}", target.display()))?;
+        } else {
+            fs::remove_file(target)
+                .map_err(|error| format!("Failed to delete {}: {error}", target.display()))?;
+        }
+
+        if let Some(parent) = target.parent() {
+            parents.insert(parent.to_string_lossy().to_string());
+        }
+        deleted.push(trimmed.to_string());
+    }
+
+    for parent in parents {
+        crate::cache::invalidate_dir_cache(&parent);
+    }
+
+    Ok(deleted)
+}
+
+/// Permanently delete files or folders, bypassing the system Trash.
+#[tauri::command]
+pub async fn delete_permanently(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_permanently_blocking(paths))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub fn exists(path: String) -> bool {
     path_exists(Path::new(&path))
@@ -4665,5 +4806,48 @@ mod file_entry_tests {
         assert!(!unlocked.is_locked);
 
         fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[test]
+    fn unique_alias_path_appends_incrementing_suffix_on_collision() {
+        let root = test_root("alias-path");
+        let source = root.join("photo.jpg");
+        fs::write(&source, b"data").expect("write source");
+
+        let first = super::unique_alias_path(&source).expect("first alias path");
+        assert_eq!(first, root.join("photo.jpg alias"));
+
+        fs::write(&first, b"alias").expect("occupy first alias");
+        let second = super::unique_alias_path(&source).expect("second alias path");
+        assert_eq!(second, root.join("photo.jpg alias 2"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_permanently_removes_files_dirs_and_symlinks_without_following_targets() {
+        let root = test_root("delete-permanently");
+        let target_file = root.join("keep.txt");
+        let symlink_path = root.join("link.txt");
+        let nested_dir = root.join("folder");
+        fs::write(&target_file, b"keep").expect("write target");
+        fs::create_dir_all(&nested_dir).expect("create dir");
+        fs::write(nested_dir.join("child.txt"), b"child").expect("write child");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_file, &symlink_path).expect("create symlink");
+
+        let deleted = super::delete_permanently_blocking(vec![
+            symlink_path.to_string_lossy().to_string(),
+            nested_dir.to_string_lossy().to_string(),
+        ])
+        .expect("delete permanently");
+
+        assert_eq!(deleted.len(), 2);
+        assert!(!symlink_path.exists());
+        assert!(!nested_dir.exists());
+        assert!(target_file.exists());
+
+        assert!(super::delete_permanently_blocking(vec!["/".to_string()]).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 }

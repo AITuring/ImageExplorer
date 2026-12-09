@@ -20,6 +20,14 @@ export function useTabs() {
     [dispatch]
   );
 
+  /** 恢复持久化 Tabs 会话 */
+  const restoreTabs = useCallback(
+    (paths: string[], activeIndex: number, homePath: string) => {
+      dispatch({ type: "RESTORE_TABS", payload: { paths, activeIndex, homePath } });
+    },
+    [dispatch]
+  );
+
   /** 新建 Tab */
   const addTab = useCallback(
     (path: string, title?: string, index?: number) => {
@@ -143,6 +151,7 @@ export function useTabs() {
     activeTabId: state.activeTabId,
     homePath: state.homePath,
     initTabs,
+    restoreTabs,
     addTab,
     addTransferredTab,
     setHomePath,

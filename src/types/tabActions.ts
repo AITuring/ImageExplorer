@@ -83,6 +83,16 @@ export interface InitTabsAction {
   };
 }
 
+/** 恢复持久化的 Tabs 会话 */
+export interface RestoreTabsAction {
+  type: "RESTORE_TABS";
+  payload: {
+    paths: string[];
+    activeIndex: number;
+    homePath: string;
+  };
+}
+
 /** 添加从其他窗口传输过来的 Tab */
 export interface AddTransferredTabAction {
   type: "ADD_TRANSFERRED_TAB";
@@ -120,6 +130,7 @@ export type TabAction =
   | GoForwardAction
   | ReorderTabsAction
   | InitTabsAction
+  | RestoreTabsAction
   | AddTransferredTabAction
   | RemoveTabAction
   | SetHomePathAction;

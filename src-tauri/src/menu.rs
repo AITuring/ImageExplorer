@@ -94,6 +94,27 @@ pub fn create_menu(handle: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
         false,
         Some("CmdOrCtrl+Shift+N"),
     )?;
+    let new_folder_with_selection = MenuItem::with_id(
+        handle,
+        "file.new-folder-with-selection",
+        t!("menu.new_folder_with_selection").as_ref(),
+        false,
+        Some("Control+CmdOrCtrl+N"),
+    )?;
+    let make_alias = MenuItem::with_id(
+        handle,
+        "file.make-alias",
+        t!("menu.make_alias").as_ref(),
+        false,
+        Some("Control+CmdOrCtrl+A"),
+    )?;
+    let delete_immediately = MenuItem::with_id(
+        handle,
+        "file.delete-immediately",
+        t!("menu.delete_immediately").as_ref(),
+        false,
+        Some("CmdOrCtrl+Alt+Backspace"),
+    )?;
 
     let file_menu = Submenu::with_items(
         handle,
@@ -104,6 +125,10 @@ pub fn create_menu(handle: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
             &PredefinedMenuItem::separator(handle)?,
             &new_file,
             &new_folder,
+            &new_folder_with_selection,
+            &PredefinedMenuItem::separator(handle)?,
+            &make_alias,
+            &delete_immediately,
             &PredefinedMenuItem::separator(handle)?,
             &PredefinedMenuItem::close_window(handle, Some(t!("menu.close_window").as_ref()))?,
         ],
@@ -149,6 +174,132 @@ pub fn create_menu(handle: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
         ],
     )?;
 
+    // 显示菜单
+    let view_icon = MenuItem::with_id(
+        handle,
+        "view.icon",
+        t!("menu.view_icon").as_ref(),
+        true,
+        Some("CmdOrCtrl+1"),
+    )?;
+    let view_list = MenuItem::with_id(
+        handle,
+        "view.list",
+        t!("menu.view_list").as_ref(),
+        true,
+        Some("CmdOrCtrl+2"),
+    )?;
+    let view_column = MenuItem::with_id(
+        handle,
+        "view.column",
+        t!("menu.view_column").as_ref(),
+        true,
+        Some("CmdOrCtrl+3"),
+    )?;
+    let view_gallery = MenuItem::with_id(
+        handle,
+        "view.gallery",
+        t!("menu.view_gallery").as_ref(),
+        true,
+        Some("CmdOrCtrl+4"),
+    )?;
+    let view_toggle_split = MenuItem::with_id(
+        handle,
+        "view.toggle-split",
+        t!("menu.toggle_split").as_ref(),
+        true,
+        Some("CmdOrCtrl+Backslash"),
+    )?;
+    let view_toggle_hidden = MenuItem::with_id(
+        handle,
+        "view.toggle-hidden",
+        t!("menu.toggle_hidden").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+Period"),
+    )?;
+
+    let view_menu = Submenu::with_items(
+        handle,
+        t!("menu.view").as_ref(),
+        true,
+        &[
+            &view_icon,
+            &view_list,
+            &view_column,
+            &view_gallery,
+            &PredefinedMenuItem::separator(handle)?,
+            &view_toggle_split,
+            &view_toggle_hidden,
+        ],
+    )?;
+
+    // 前往菜单
+    let go_enclosing = MenuItem::with_id(
+        handle,
+        "go.enclosing-folder",
+        t!("menu.enclosing_folder").as_ref(),
+        true,
+        Some("CmdOrCtrl+Up"),
+    )?;
+    let go_folder = MenuItem::with_id(
+        handle,
+        "go.folder",
+        t!("menu.go_to_folder").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+G"),
+    )?;
+    let go_home = MenuItem::with_id(
+        handle,
+        "go.home",
+        t!("menu.home").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+H"),
+    )?;
+    let go_desktop = MenuItem::with_id(
+        handle,
+        "go.desktop",
+        t!("menu.desktop").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+D"),
+    )?;
+    let go_documents = MenuItem::with_id(
+        handle,
+        "go.documents",
+        t!("menu.documents").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+O"),
+    )?;
+    let go_downloads = MenuItem::with_id(
+        handle,
+        "go.downloads",
+        t!("menu.downloads").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+L"),
+    )?;
+    let go_applications = MenuItem::with_id(
+        handle,
+        "go.applications",
+        t!("menu.applications").as_ref(),
+        true,
+        Some("CmdOrCtrl+Shift+A"),
+    )?;
+
+    let go_menu = Submenu::with_items(
+        handle,
+        t!("menu.go").as_ref(),
+        true,
+        &[
+            &go_enclosing,
+            &go_folder,
+            &PredefinedMenuItem::separator(handle)?,
+            &go_home,
+            &go_desktop,
+            &go_documents,
+            &go_downloads,
+            &go_applications,
+        ],
+    )?;
+
     // 窗口菜单
     let window_menu = Submenu::with_items(
         handle,
@@ -162,5 +313,8 @@ pub fn create_menu(handle: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
         ],
     )?;
 
-    Menu::with_items(handle, &[&file_menu, &edit_menu, &window_menu])
+    Menu::with_items(
+        handle,
+        &[&file_menu, &edit_menu, &view_menu, &go_menu, &window_menu],
+    )
 }

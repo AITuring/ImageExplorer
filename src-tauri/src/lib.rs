@@ -31,7 +31,8 @@ use commands::clipboard::{consume_cut_file_clipboard, read_file_clipboard, write
 use commands::drag::{get_native_drag_file_paths, start_native_file_drag};
 use commands::fs::{
     batch_rename, calculate_directory_size, cancel_directory_size, check_full_disk_access,
-    copy_file, create_directory, create_file, delete_to_trash, eject_volume, exists,
+    copy_file, create_alias, create_directory, create_file, delete_permanently, delete_to_trash,
+    eject_volume, exists,
     get_disk_space, get_entries, get_file_entry, get_home_dir, get_mounted_volumes, get_parent_dir,
     move_file, open_file, open_in_terminal, open_url, read_camera_af_metadata, read_image_base64,
     read_image_dimensions, read_image_metadata, read_text_file, rename, resolve_original_path,
@@ -81,6 +82,9 @@ fn is_updatable_native_menu_command(command_id: &str) -> bool {
         "window.new"
             | "file.new-file"
             | "file.new-folder"
+            | "file.new-folder-with-selection"
+            | "file.make-alias"
+            | "file.delete-immediately"
             | "edit.cut"
             | "edit.copy"
             | "edit.paste"
@@ -1441,22 +1445,31 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| {
-            let command_id = if event.id() == "window.new" {
-                Some("window.new")
-            } else if event.id() == "file.new-file" {
-                Some("file.new-file")
-            } else if event.id() == "file.new-folder" {
-                Some("file.new-folder")
-            } else if event.id() == "edit.cut" {
-                Some("edit.cut")
-            } else if event.id() == "edit.copy" {
-                Some("edit.copy")
-            } else if event.id() == "edit.paste" {
-                Some("edit.paste")
-            } else if event.id() == "edit.select-all" {
-                Some("edit.select-all")
-            } else {
-                None
+            let command_id = match event.id().as_ref() {
+                "window.new" => Some("window.new"),
+                "file.new-file" => Some("file.new-file"),
+                "file.new-folder" => Some("file.new-folder"),
+                "file.new-folder-with-selection" => Some("file.new-folder-with-selection"),
+                "file.make-alias" => Some("file.make-alias"),
+                "file.delete-immediately" => Some("file.delete-immediately"),
+                "edit.cut" => Some("edit.cut"),
+                "edit.copy" => Some("edit.copy"),
+                "edit.paste" => Some("edit.paste"),
+                "edit.select-all" => Some("edit.select-all"),
+                "view.icon" => Some("view.icon"),
+                "view.list" => Some("view.list"),
+                "view.column" => Some("view.column"),
+                "view.gallery" => Some("view.gallery"),
+                "view.toggle-split" => Some("view.toggle-split"),
+                "view.toggle-hidden" => Some("view.toggle-hidden"),
+                "go.enclosing-folder" => Some("go.enclosing-folder"),
+                "go.folder" => Some("go.folder"),
+                "go.home" => Some("go.home"),
+                "go.desktop" => Some("go.desktop"),
+                "go.documents" => Some("go.documents"),
+                "go.downloads" => Some("go.downloads"),
+                "go.applications" => Some("go.applications"),
+                _ => None,
             };
 
             if let Some(command_id) = command_id {
@@ -1501,6 +1514,8 @@ pub fn run() {
             resolve_original_path,
             get_parent_dir,
             open_file,
+            create_alias,
+            delete_permanently,
             delete_to_trash,
             exists,
             open_in_terminal,

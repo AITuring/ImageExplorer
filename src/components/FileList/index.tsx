@@ -653,6 +653,9 @@ export function FileList({
     handlePaste,
     handleDuplicate: rawHandleDuplicate,
     handleDelete: rawHandleDelete,
+    handleDeleteImmediately: rawHandleDeleteImmediately,
+    handleNewFolderWithSelection: rawHandleNewFolderWithSelection,
+    handleMakeAlias,
     handleCompress,
     handleExtract,
     handleGetInfo,
@@ -713,6 +716,16 @@ export function FileList({
   const handleDelete = useCallback(
     (targets: FileEntry[]) => rawHandleDelete(expandPairedEntries(targets, pairedCompanionsByPath)),
     [pairedCompanionsByPath, rawHandleDelete]
+  );
+  const handleDeleteImmediately = useCallback(
+    (targets: FileEntry[]) =>
+      rawHandleDeleteImmediately(expandPairedEntries(targets, pairedCompanionsByPath)),
+    [pairedCompanionsByPath, rawHandleDeleteImmediately]
+  );
+  const handleNewFolderWithSelection = useCallback(
+    (targets: FileEntry[]) =>
+      rawHandleNewFolderWithSelection(expandPairedEntries(targets, pairedCompanionsByPath)),
+    [pairedCompanionsByPath, rawHandleNewFolderWithSelection]
   );
   const handleToggleTag = useCallback(
     (targets: FileEntry[], tag: string) =>
@@ -865,8 +878,11 @@ export function FileList({
     handleDuplicate,
     handleGetInfo,
     handleDelete,
+    handleDeleteImmediately,
     handleNewFile,
     handleNewFolder,
+    handleNewFolderWithSelection,
+    handleMakeAlias,
     handleRename: handleStartRename,
   });
 
@@ -893,6 +909,15 @@ export function FileList({
           ["window.new", scope === "file-view"],
           ["file.new-file", fileViewEnabled && isRegisteredCommandEnabled("file.new-file")],
           ["file.new-folder", fileViewEnabled && isRegisteredCommandEnabled("file.new-folder")],
+          [
+            "file.new-folder-with-selection",
+            fileViewEnabled && isRegisteredCommandEnabled("file.new-folder-with-selection"),
+          ],
+          ["file.make-alias", fileViewEnabled && isRegisteredCommandEnabled("file.make-alias")],
+          [
+            "file.delete-immediately",
+            fileViewEnabled && isRegisteredCommandEnabled("file.delete-immediately"),
+          ],
           ["edit.cut", isRegisteredCommandEnabled("edit.cut")],
           ["edit.copy", isRegisteredCommandEnabled("edit.copy")],
           ["edit.paste", isRegisteredCommandEnabled("edit.paste")],
@@ -1470,6 +1495,9 @@ export function FileList({
       onDuplicate: handleDuplicate,
       onCopyPath: handleCopyPath,
       onDelete: handleDelete,
+      onDeleteImmediately: handleDeleteImmediately,
+      onNewFolderWithSelection: handleNewFolderWithSelection,
+      onMakeAlias: handleMakeAlias,
       onCompress: handleCompress,
       onExtract: handleExtract,
       onGetInfo: handleGetInfo,
@@ -1493,7 +1521,10 @@ export function FileList({
       handleCopyPath,
       handleCut,
       handleDelete,
+      handleDeleteImmediately,
       handleDuplicate,
+      handleMakeAlias,
+      handleNewFolderWithSelection,
       handleExtract,
       handleGetInfo,
       handleGoToLocation,

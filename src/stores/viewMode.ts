@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { GroupByField } from "@/lib/finderGrouping";
+import { normalizeFolderPrefPath, updateFolderViewPrefs } from "@/lib/tabSession";
 
 export type ViewMode = "icon" | "list" | "column" | "gallery";
 export type { GroupByField };
@@ -45,7 +46,10 @@ interface ViewModeState {
   cullAutoAdvance: boolean;
   listColumnWidths: ListColumnWidths;
   listColumnVisibility: ListColumnVisibility;
+  activeFolderPath: string | null;
+  folderViewPrefs: Record<string, ViewMode>;
   setViewMode: (mode: ViewMode) => void;
+  syncFolderViewMode: (path: string) => void;
   setGroupBy: (groupBy: GroupByField) => void;
   setIconSize: (size: number) => void;
   setColumnViewWidth: (width: number) => void;
@@ -79,7 +83,26 @@ export const useViewMode = create<ViewModeState>()(
       cullAutoAdvance: false,
       listColumnWidths: DEFAULT_LIST_COLUMN_WIDTHS,
       listColumnVisibility: DEFAULT_LIST_COLUMN_VISIBILITY,
-      setViewMode: (mode) => set({ viewMode: mode }),
+      activeFolderPath: null,
+      folderViewPrefs: {},
+      setViewMode: (mode) =>
+        set((state) => ({
+          viewMode: mode,
+          folderViewPrefs: updateFolderViewPrefs(
+            state.folderViewPrefs,
+            state.activeFolderPath,
+            mode
+          ),
+        })),
+      syncFolderViewMode: (path) =>
+        set((state) => {
+          const normalized = normalizeFolderPrefPath(path);
+          const preferred = normalized ? state.folderViewPrefs[normalized] : undefined;
+          return {
+            activeFolderPath: normalized,
+            ...(preferred && preferred !== state.viewMode ? { viewMode: preferred } : {}),
+          };
+        }),
       setGroupBy: (groupBy) => set({ groupBy }),
       setIconSize: (size) => set({ iconSize: clampIconSize(size) }),
       setColumnViewWidth: (width) => set({ columnViewWidth: clampColumnViewWidth(width) }),
@@ -101,6 +124,16 @@ export const useViewMode = create<ViewModeState>()(
     }),
     {
       name: "view-mode-storage",
+      partialize: (state) => ({
+        viewMode: state.viewMode,
+        groupBy: state.groupBy,
+        iconSize: state.iconSize,
+        columnViewWidth: state.columnViewWidth,
+        cullAutoAdvance: state.cullAutoAdvance,
+        listColumnWidths: state.listColumnWidths,
+        listColumnVisibility: state.listColumnVisibility,
+        folderViewPrefs: state.folderViewPrefs,
+      }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<ViewModeState> | undefined;
         const mode = saved?.viewMode;
@@ -133,6 +166,14 @@ export const useViewMode = create<ViewModeState>()(
             ...DEFAULT_LIST_COLUMN_VISIBILITY,
             ...(saved?.listColumnVisibility ?? {}),
           },
+          folderViewPrefs:
+            saved?.folderViewPrefs && typeof saved.folderViewPrefs === "object"
+              ? Object.fromEntries(
+                  Object.entries(saved.folderViewPrefs).filter(
+                    ([, v]) => v === "icon" || v === "list" || v === "column" || v === "gallery"
+                  )
+                )
+              : current.folderViewPrefs,
         };
       },
     }

@@ -32,7 +32,7 @@ import { useSetting } from "@/hooks/useSetting";
 import { useClipboard } from "@/stores/clipboard";
 import { useFileInfoDialog } from "@/stores/fileInfoDialog";
 import { useLocations } from "@/stores/locations";
-import { isCommandEnabled, runCommand } from "@/lib/commands";
+import { isCommandEnabled, registerAppCommands, runCommand } from "@/lib/commands";
 import { makeNativeFileDragGestureHandlers } from "@/lib/nativeFileDragGesture";
 import { windowManager } from "@/lib/windowManager";
 import { registerKeyboardCommands } from "@/lib/keyboardShortcuts";
@@ -213,27 +213,38 @@ export function TopBar({ onNavigate }: TopBarProps) {
     };
   }, [editValue, homeDir, isEditing, showHiddenFiles]);
 
-  // Finder ⌘⇧G（前往文件夹）快捷键
-  useEffect(
-    () =>
-      registerKeyboardCommands([
-        {
-          id: "nav.go-to-folder",
-          scope: "file-view",
-          matches: (event) =>
-            (event.metaKey || event.ctrlKey) &&
-            event.shiftKey &&
-            !event.altKey &&
-            event.key.toLowerCase() === "g",
-          run: () => {
-            cancelledEditRef.current = false;
-            setEditValue(currentPath);
-            setIsEditing(true);
-          },
-        },
-      ]),
-    [currentPath]
-  );
+  // Finder ⌘⇧G（前往文件夹）快捷键与原生菜单命令
+  useEffect(() => {
+    const openGoToFolder = () => {
+      cancelledEditRef.current = false;
+      setEditValue(currentPath);
+      setIsEditing(true);
+    };
+    const unregisterKey = registerKeyboardCommands([
+      {
+        id: "nav.go-to-folder",
+        scope: "file-view",
+        matches: (event) =>
+          (event.metaKey || event.ctrlKey) &&
+          event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "g",
+        run: openGoToFolder,
+      },
+    ]);
+    const unregisterCmd = registerAppCommands([
+      {
+        id: "go.folder",
+        shortcut: "⇧⌘G",
+        enabled: () => true,
+        run: openGoToFolder,
+      },
+    ]);
+    return () => {
+      unregisterKey();
+      unregisterCmd();
+    };
+  }, [currentPath]);
 
   // 组件卸载时清除搜索防抖
   useEffect(() => {

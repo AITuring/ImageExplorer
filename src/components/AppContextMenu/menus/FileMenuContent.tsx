@@ -198,6 +198,42 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
         />
       )}
 
+      {actions.onMakeAlias && (
+        <MenuItem
+          fallbackIcon={Link2}
+          label={t("context_menu.make_alias")}
+          shortcut={actions.commands?.makeAlias?.shortcut ?? "⌃⌘A"}
+          disabled={
+            actions.commands?.makeAlias
+              ? !isCommandEnabled(actions.commands.makeAlias, targets)
+              : false
+          }
+          onClick={() =>
+            actions.commands?.makeAlias
+              ? runCommand(actions.commands.makeAlias, targets)
+              : actions.onMakeAlias?.(targets)
+          }
+        />
+      )}
+
+      {actions.onNewFolderWithSelection && !entry.readonly && (
+        <MenuItem
+          fallbackIcon={FolderPlus}
+          label={t("context_menu.new_folder_with_selection", { count: targets.length })}
+          shortcut={actions.commands?.newFolderWithSelection?.shortcut ?? "⌃⌘N"}
+          disabled={
+            actions.commands?.newFolderWithSelection
+              ? !isCommandEnabled(actions.commands.newFolderWithSelection, targets)
+              : false
+          }
+          onClick={() =>
+            actions.commands?.newFolderWithSelection
+              ? runCommand(actions.commands.newFolderWithSelection, targets)
+              : actions.onNewFolderWithSelection?.(targets)
+          }
+        />
+      )}
+
       <ContextMenuSeparator />
 
       {!entry.readonly && (
@@ -468,6 +504,24 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
             }
             destructive
           />
+          {actions.onDeleteImmediately && (
+            <MenuItem
+              fallbackIcon={Trash2}
+              label={t("context_menu.delete_immediately")}
+              shortcut={actions.commands?.deleteImmediately?.shortcut ?? "⌥⌘⌫"}
+              disabled={
+                actions.commands?.deleteImmediately
+                  ? !isCommandEnabled(actions.commands.deleteImmediately, targets)
+                  : false
+              }
+              onClick={() =>
+                actions.commands?.deleteImmediately
+                  ? runCommand(actions.commands.deleteImmediately, targets)
+                  : actions.onDeleteImmediately?.(targets)
+              }
+              destructive
+            />
+          )}
         </>
       )}
     </ContextMenuContent>

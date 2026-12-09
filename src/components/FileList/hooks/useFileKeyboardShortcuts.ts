@@ -55,8 +55,11 @@ interface UseFileKeyboardShortcutsOptions {
   handleDuplicate: (entries: FileEntry[]) => Promise<void>;
   handleGetInfo: (entry: FileEntry | FileEntry[]) => void;
   handleDelete: (entries: FileEntry[]) => Promise<void>;
+  handleDeleteImmediately: (entries: FileEntry[]) => Promise<void>;
   handleNewFile: () => Promise<void>;
   handleNewFolder: () => Promise<void>;
+  handleNewFolderWithSelection: (entries: FileEntry[]) => Promise<void>;
+  handleMakeAlias: (entries: FileEntry[]) => Promise<void>;
   handleRename: (entry: FileEntry) => void;
 }
 
@@ -178,6 +181,16 @@ export function useFileKeyboardShortcuts(
         },
         run: (entries) => optionsRef.current.handleDelete(entries ?? getSelectedEntries()),
       },
+      deleteImmediately: {
+        id: "file.delete-immediately",
+        shortcut: "⌥⌘⌫",
+        enabled: (entries) => {
+          const targets = entries ?? getSelectedEntries();
+          return targets.length > 0 && targets.every((entry) => !entry.readonly);
+        },
+        run: (entries) =>
+          optionsRef.current.handleDeleteImmediately(entries ?? getSelectedEntries()),
+      },
       rename: {
         id: "file.rename",
         shortcut: "Return",
@@ -201,6 +214,27 @@ export function useFileKeyboardShortcuts(
         shortcut: "⌘⇧N",
         enabled: () => optionsRef.current.canMutate,
         run: () => optionsRef.current.handleNewFolder(),
+      },
+      newFolderWithSelection: {
+        id: "file.new-folder-with-selection",
+        shortcut: "⌃⌘N",
+        enabled: (entries) => {
+          const targets = entries ?? getSelectedEntries();
+          return (
+            optionsRef.current.canMutate &&
+            targets.length > 0 &&
+            targets.every((entry) => !entry.readonly)
+          );
+        },
+        run: (entries) =>
+          optionsRef.current.handleNewFolderWithSelection(entries ?? getSelectedEntries()),
+      },
+      makeAlias: {
+        id: "file.make-alias",
+        shortcut: "⌃⌘A",
+        enabled: (entries) =>
+          optionsRef.current.canMutate && (entries ?? getSelectedEntries()).length > 0,
+        run: (entries) => optionsRef.current.handleMakeAlias(entries ?? getSelectedEntries()),
       },
     };
   }, []);
@@ -314,6 +348,47 @@ export function useFileKeyboardShortcuts(
           enabled: () => isCommandEnabled(commands.delete),
           run: () => {
             runCommand(commands.delete);
+          },
+        },
+        {
+          id: "file.delete-immediately",
+          scope: "file-view",
+          matches: (event) =>
+            isModifierPressed(event) &&
+            event.altKey &&
+            !event.shiftKey &&
+            event.key === "Backspace",
+          enabled: () => isCommandEnabled(commands.deleteImmediately),
+          run: () => {
+            runCommand(commands.deleteImmediately);
+          },
+        },
+        {
+          id: "file.new-folder-with-selection",
+          scope: "file-view",
+          matches: (event) =>
+            event.metaKey &&
+            event.ctrlKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.code === "KeyN",
+          enabled: () => isCommandEnabled(commands.newFolderWithSelection),
+          run: () => {
+            runCommand(commands.newFolderWithSelection);
+          },
+        },
+        {
+          id: "file.make-alias",
+          scope: "file-view",
+          matches: (event) =>
+            event.metaKey &&
+            event.ctrlKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.code === "KeyA",
+          enabled: () => isCommandEnabled(commands.makeAlias),
+          run: () => {
+            runCommand(commands.makeAlias);
           },
         },
         {
