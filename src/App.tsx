@@ -109,7 +109,7 @@ function App() {
     }
   }, [language, i18n]);
 
-  const { activeTab, tabs, initTabs, navigate, addTransferredTab, setHomePath, closeTab } =
+  const { activeTab, tabs, initTabs, restoreTabs, navigate, addTransferredTab, setHomePath, closeTab } =
     useTabs();
   const hydrateLocations = useLocations((state) => state.hydrate);
   const addRecentLocation = useLocations((state) => state.addRecentLocation);

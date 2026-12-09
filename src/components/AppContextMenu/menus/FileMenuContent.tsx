@@ -200,7 +200,7 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
 
       {actions.onMakeAlias && (
         <MenuItem
-          fallbackIcon={Link2}
+          fallbackIcon={Link}
           label={t("context_menu.make_alias")}
           shortcut={actions.commands?.makeAlias?.shortcut ?? "⌃⌘A"}
           disabled={
