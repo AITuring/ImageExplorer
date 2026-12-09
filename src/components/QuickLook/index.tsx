@@ -43,6 +43,11 @@ import {
   loadHtmlImage,
 } from "@/lib/iconCache";
 import { preloadNeighborEntries } from "@/lib/imagePreload";
+import {
+  getPreviewZoomFactor,
+  shouldUpgradeNativePreview,
+  snapThumbnailSize as snapThumbnailSizeToSteps,
+} from "@/lib/quickLookPreview";
 import { useCameraAfMetadata } from "@/hooks/useCameraAfMetadata";
 import { useSharpnessInspector } from "@/hooks/useSharpnessInspector";
 import { usePhotoMetadata } from "@/hooks/usePhotoMetadata";
@@ -150,20 +155,7 @@ const DIALOG_FOCUSABLE_SELECTOR = [
 ].join(",");
 
 function snapThumbnailSize(value: number) {
-  return (
-    THUMBNAIL_SIZE_STEPS.find((step) => value <= step) ??
-    THUMBNAIL_SIZE_STEPS[THUMBNAIL_SIZE_STEPS.length - 1]
-  );
-}
-
-function getPreviewZoomFactor(value: number) {
-  return Math.min(4, Math.max(1, value));
-}
-
-function shouldUpgradeNativePreview(currentSize: number, requestedSize: number) {
-  if (currentSize <= 0) return true;
-  if (requestedSize <= currentSize) return false;
-  return requestedSize / currentSize >= 1.2;
+  return snapThumbnailSizeToSteps(value, THUMBNAIL_SIZE_STEPS);
 }
 
 interface SafariGestureEvent extends UIEvent {
