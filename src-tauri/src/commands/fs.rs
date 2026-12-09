@@ -2439,7 +2439,7 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
-fn unique_alias_path(source: &Path) -> Result<PathBuf, String> {
+fn unique_alias_path(source: &Path) -> Result<std::path::PathBuf, String> {
     let parent = source
         .parent()
         .ok_or_else(|| format!("Cannot determine parent directory for {}", source.display()))?;
@@ -4812,7 +4812,7 @@ mod file_entry_tests {
 
     #[test]
     fn unique_alias_path_appends_incrementing_suffix_on_collision() {
-        let root = test_root("alias-path");
+        let root = test_root();
         let source = root.join("photo.jpg");
         fs::write(&source, b"data").expect("write source");
 
@@ -4828,7 +4828,7 @@ mod file_entry_tests {
 
     #[test]
     fn delete_permanently_removes_files_dirs_and_symlinks_without_following_targets() {
-        let root = test_root("delete-permanently");
+        let root = test_root();
         let target_file = root.join("keep.txt");
         let symlink_path = root.join("link.txt");
         let nested_dir = root.join("folder");
