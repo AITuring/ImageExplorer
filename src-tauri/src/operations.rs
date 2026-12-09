@@ -3797,30 +3797,31 @@ impl OperationManager {
             OperationKind::Rename => {
                 for action in undo_actions {
                     if let UndoAction::RenameBack { from, to, .. } = action {
-                        crate::commands::fs::rename(from.clone(), to.clone())?;
-                        return self.record_rename(&app, from, to);
+                        let new_name = Path::new(&to)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .ok_or_else(|| "Invalid rename target".to_string())?
+                            .to_string();
+                        crate::commands::fs::rename(from.clone(), new_name)?;
+                        return self.record_rename(&app, Path::new(&from), Path::new(&to));
                     }
                 }
                 Err("No rename target available to redo".to_string())
             }
             OperationKind::CreateFile => {
                 for action in undo_actions {
-                    if let UndoAction::RemoveCreated { path, .. } = action {
+                    if let UndoAction::RemoveCreatedPath { path, .. } = action {
                         let created = crate::commands::fs::create_file(path)?;
-                        return self.record_created_path(&app, OperationKind::CreateFile, created);
+                        return self.record_created_path(&app, Path::new(&created), false);
                     }
                 }
                 Err("No created file path available to redo".to_string())
             }
             OperationKind::CreateDirectory => {
                 for action in undo_actions {
-                    if let UndoAction::RemoveCreated { path, .. } = action {
+                    if let UndoAction::RemoveCreatedPath { path, .. } = action {
                         let created = crate::commands::fs::create_directory(path)?;
-                        return self.record_created_path(
-                            &app,
-                            OperationKind::CreateDirectory,
-                            created,
-                        );
+                        return self.record_created_path(&app, Path::new(&created), true);
                     }
                 }
                 Err("No created directory path available to redo".to_string())
