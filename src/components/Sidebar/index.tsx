@@ -41,6 +41,7 @@ import { windowManager } from "@/lib/windowManager";
 import { useTabs } from "@/hooks/useTabs";
 
 import { FileEntry, FolderItem, MountedVolume, SidebarItemActions } from "@/types";
+import { toast } from "@/stores/toast";
 
 interface SidebarProps {
   currentPath: string;
@@ -501,7 +502,7 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
         const refreshed = await invoke<MountedVolume[]>("get_mounted_volumes");
         setMountedVolumes(refreshed);
       } catch (error) {
-        alert(t("sidebar.eject_failed", { name: volume.name, error: String(error) }));
+        toast.error(t("sidebar.eject_failed", { name: volume.name, error: String(error) }));
       } finally {
         setEjectingVolumePath((current) => (current === volume.path ? null : current));
       }

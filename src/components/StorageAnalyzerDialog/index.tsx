@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { useStorageAnalyzerDialog } from "@/stores/storageAnalyzerDialog";
 import { formatDate, formatFileSize } from "@/utils/format";
+import { toast } from "@/stores/toast";
+import { confirmDialog } from "@/stores/confirmDialog";
 
 interface StorageChildEntry {
   name: string;
@@ -174,13 +176,13 @@ export function StorageAnalyzerDialog({
         if (effectivePath) void runAnalysis(effectivePath, activeTab);
       }, 400);
     } catch (err) {
-      alert(t("file_list.error_delete", { error: String(err) }));
+      toast.error(t("file_list.error_delete", { error: String(err) }));
     } finally {
       setDeleting(false);
     }
   };
 
-  const handleTrashAllDuplicates = () => {
+  const handleTrashAllDuplicates = async () => {
     if (!dupReport) return;
     const pathsToTrash: string[] = [];
     for (const group of dupReport.groups) {
@@ -189,12 +191,14 @@ export function StorageAnalyzerDialog({
       }
     }
     if (pathsToTrash.length === 0) return;
-    const confirmed = window.confirm(
-      t("storage_analyzer.trash_all_confirm", {
+    const confirmed = await confirmDialog({
+      title: t("storage_analyzer.title"),
+      description: t("storage_analyzer.trash_all_confirm", {
         count: pathsToTrash.length,
         size: formatFileSize(dupReport.wastedBytes),
-      })
-    );
+      }),
+      destructive: true,
+    });
     if (confirmed) {
       void handleTrashPaths(pathsToTrash);
     }
@@ -380,7 +384,7 @@ export function StorageAnalyzerDialog({
                   <button
                     type="button"
                     disabled={deleting}
-                    onClick={handleTrashAllDuplicates}
+                    onClick={() => void handleTrashAllDuplicates()}
                     className="bg-destructive/15 text-destructive hover:bg-destructive/25 inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

@@ -2,6 +2,7 @@ import { useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { FileEntry } from "@/types";
+import { toast } from "@/stores/toast";
 
 interface UseFileRenameOptions {
   entries: FileEntry[];
@@ -79,7 +80,7 @@ export function useFileRename({
       refresh();
     } catch (e) {
       console.error("Failed to rename:", e);
-      alert(t("file_list.error_rename", { error: String(e) }));
+      toast.error(t("file_list.error_rename", { error: String(e) }));
     } finally {
       handleCancelRename();
     }

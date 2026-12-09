@@ -40,6 +40,7 @@ import { viewModeCommands } from "@/lib/viewModeCommands";
 import { getFinderTagColor, matchFinderTagPreset } from "@/lib/finderTags";
 import { filterSearchResultsByKind, type SearchKindFilter } from "@/lib/searchFilter";
 import {
+import { toast } from "@/stores/toast";
   enqueueCompressOperation,
   enqueueExtractOperation,
   enqueueFileOperation,
@@ -553,7 +554,7 @@ export function TopBar({ onNavigate }: TopBarProps) {
       refreshSearchResults();
     } catch (error) {
       console.error("Failed to rename search result:", error);
-      alert(t("file_list.error_rename", { error: String(error) }));
+      toast.error(t("file_list.error_rename", { error: String(error) }));
     }
   }, [editingSearchPath, editingSearchValue, refreshSearchResults, t, visibleSearchResults]);
 
@@ -606,7 +607,7 @@ export function TopBar({ onNavigate }: TopBarProps) {
           }
         } catch (error) {
           console.error("Failed to paste from search results:", error);
-          alert(t("file_list.error_paste", { error: String(error) }));
+          toast.error(t("file_list.error_paste", { error: String(error) }));
         }
       },
       onCopyPath: async (entry) => {
@@ -624,7 +625,7 @@ export function TopBar({ onNavigate }: TopBarProps) {
           refreshSearchResults();
         } catch (error) {
           console.error("Failed to delete search result:", error);
-          alert(t("file_list.error_delete", { error: String(error) }));
+          toast.error(t("file_list.error_delete", { error: String(error) }));
         }
       },
       onCompress: async (entries) => {
@@ -632,7 +633,7 @@ export function TopBar({ onNavigate }: TopBarProps) {
           await enqueueCompressOperation(entries.map((entry) => entry.path));
         } catch (error) {
           console.error("Failed to compress search results:", error);
-          alert(t("file_list.error_operation", { error: String(error) }));
+          toast.error(t("file_list.error_operation", { error: String(error) }));
         }
       },
       onExtract: async (entry) => {
@@ -640,7 +641,7 @@ export function TopBar({ onNavigate }: TopBarProps) {
           await enqueueExtractOperation(entry.path);
         } catch (error) {
           console.error("Failed to extract search result:", error);
-          alert(t("file_list.error_operation", { error: String(error) }));
+          toast.error(t("file_list.error_operation", { error: String(error) }));
         }
       },
       onGetInfo: (entry) => openFileInfo(entry),

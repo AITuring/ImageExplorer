@@ -88,7 +88,8 @@
     }
   },
   "updates": {
-    "available": "ImageExplorer {{version}} 已发布。现在下载并安装吗？"
+    "available": "ImageExplorer {{version}} 已发布。现在下载并安装吗？",
+    "title": "软件更新"
   },
   "indexing": {
     "title": "正在构建文件索引",

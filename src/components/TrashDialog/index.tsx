@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useTrashDialog } from "@/stores/trashDialog";
 import type { TrashEntry } from "@/types/trash";
+import { confirmDialog } from "@/stores/confirmDialog";
 
 function formatSize(size: number | null) {
   if (size === null) return "—";
@@ -57,7 +58,12 @@ export function TrashDialog() {
   };
 
   const empty = async () => {
-    if (!window.confirm(t("trash.empty_confirm"))) return;
+    const confirmed = await confirmDialog({
+      title: t("trash.title"),
+      description: t("trash.empty_confirm"),
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await invoke("empty_trash");
       await refresh();
