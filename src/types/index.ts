@@ -71,7 +71,7 @@ export type FileOperationKind =
   | "create_directory"
   | "rename";
 export type FileOperationStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type FileOperationConflictPolicy = "keep_both" | "replace" | "skip";
+export type FileOperationConflictPolicy = "keep_both" | "replace" | "skip" | "merge";
 export type FileOperationUndoStatus =
   | "none"
   | "available"
@@ -100,6 +100,10 @@ export interface FileOperationConflict {
   destination: string;
   source_is_dir: boolean;
   destination_is_dir: boolean;
+  source_size?: number;
+  destination_size?: number;
+  source_modified?: number | null;
+  destination_modified?: number | null;
 }
 
 export interface FileOperationSnapshot {

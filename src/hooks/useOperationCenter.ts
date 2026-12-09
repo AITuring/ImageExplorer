@@ -104,6 +104,21 @@ export function useOperationCenter() {
     }
   }, []);
 
+  const redoOperation = useCallback(async (operationId: string) => {
+    try {
+      await invoke("redo_file_operation", { operationId });
+      setActionErrors((current) => {
+        if (!(operationId in current)) return current;
+        const next = { ...current };
+        delete next[operationId];
+        return next;
+      });
+    } catch (error) {
+      console.error("Failed to redo operation:", error);
+      setActionErrors((current) => ({ ...current, [operationId]: String(error) }));
+    }
+  }, []);
+
   const clearOperation = useCallback(async (operationId: string) => {
     try {
       await invoke("clear_file_operation", { operationId });
@@ -140,6 +155,7 @@ export function useOperationCenter() {
     cancelOperation,
     retryOperation,
     undoOperation,
+    redoOperation,
     clearOperation,
     clearCompleted,
   };

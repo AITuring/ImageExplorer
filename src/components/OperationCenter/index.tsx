@@ -12,6 +12,7 @@ import {
   PackageOpen,
   RotateCcw,
   Trash2,
+  Redo2,
   Undo2,
   X,
 } from "lucide-react";
@@ -73,6 +74,7 @@ function OperationRow({
   onClear,
   onRetry,
   onUndo,
+  onRedo,
   actionError,
 }: {
   operation: FileOperationSnapshot;
@@ -80,6 +82,7 @@ function OperationRow({
   onClear: (id: string) => void;
   onRetry: (id: string) => void;
   onUndo: (id: string) => void;
+  onRedo: (id: string) => void;
   actionError?: string;
 }) {
   const { t } = useTranslation();
@@ -186,7 +189,19 @@ function OperationRow({
       {operation.undo_status === "queued" || operation.undo_status === "running" ? (
         <p className="text-muted-foreground text-xs">{t("operations.undo_in_progress")}</p>
       ) : operation.undo_status === "completed" ? (
-        <p className="text-muted-foreground text-xs">{t("operations.undo_completed")}</p>
+        <div className="flex items-center gap-3">
+          <p className="text-muted-foreground text-xs">{t("operations.undo_completed")}</p>
+          <button
+            type="button"
+            className="text-primary hover:text-primary/80 inline-flex min-h-7 items-center gap-1 text-xs"
+            onClick={() => onRedo(operation.id)}
+            aria-label={t("operations.redo")}
+            title={t("operations.redo")}
+          >
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {t("operations.redo")}
+          </button>
+        </div>
       ) : null}
 
       {canClear && (
@@ -210,6 +225,7 @@ export function OperationCenter() {
     cancelOperation,
     retryOperation,
     undoOperation,
+    redoOperation,
     clearOperation,
     clearCompleted,
   } = useOperationCenter();
@@ -260,6 +276,7 @@ export function OperationCenter() {
             onClear={clearOperation}
             onRetry={retryOperation}
             onUndo={undoOperation}
+            onRedo={redoOperation}
           />
         ))}
       </div>
