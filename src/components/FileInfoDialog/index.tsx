@@ -12,7 +12,7 @@ import {
 import { useFileInfoDialog } from "@/stores/fileInfoDialog";
 import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
 import { invalidateCache } from "@/lib/entriesCache";
-import type { FileEntry } from "@/types";
+import type { FileEntry, InstalledApp } from "@/types";
 import { formatFileSize } from "@/utils/format";
 
 interface DirectorySizeSummary {
@@ -488,41 +488,42 @@ export function FileInfoDialog() {
               </dd>
             </div>
 
+            {details && !details.is_dir && details.extension && recommendedApps.length > 0 && (
+              <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 border-b pb-2">
+                <dt className="text-muted-foreground">{t("file_info.open_with")}</dt>
+                <dd className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedDefaultApp}
+                      onChange={(e) => {
+                        setSelectedDefaultApp(e.target.value);
+                        setDefaultAppMessage(null);
+                      }}
+                      className="bg-background border-border/70 h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
+                    >
+                      {recommendedApps.map((app) => (
+                        <option key={app.path} value={app.path}>
+                          {app.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={savingDefaultApp || !selectedDefaultApp}
+                      onClick={() => void handleChangeAllDefaultApp()}
+                      className="border-border/70 hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50"
+                    >
+                      {t("file_info.change_all")}
+                    </button>
+                  </div>
+                  {defaultAppMessage && (
+                    <p className="text-muted-foreground text-[11px]">{defaultAppMessage}</p>
+                  )}
+                </dd>
+              </div>
+            )}
+
             <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 border-b pb-2">
-              {!details.is_dir && details.extension && recommendedApps.length > 0 && (
-                <>
-                  <dt className="text-muted-foreground">{t("file_info.open_with")}</dt>
-                  <dd className="flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={selectedDefaultApp}
-                        onChange={(e) => {
-                          setSelectedDefaultApp(e.target.value);
-                          setDefaultAppMessage(null);
-                        }}
-                        className="bg-background border-border/70 h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
-                      >
-                        {recommendedApps.map((app) => (
-                          <option key={app.path} value={app.path}>
-                            {app.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={savingDefaultApp || !selectedDefaultApp}
-                        onClick={() => void handleChangeAllDefaultApp()}
-                        className="border-border/70 hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50"
-                      >
-                        {t("file_info.change_all")}
-                      </button>
-                    </div>
-                    {defaultAppMessage && (
-                      <p className="text-muted-foreground text-[11px]">{defaultAppMessage}</p>
-                    )}
-                  </dd>
-                </>
-              )}
               <dt className="text-muted-foreground">{t("file_info.locked")}</dt>
               <dd className="flex flex-wrap items-center gap-2">
                 <button
