@@ -1019,3 +1019,78 @@ pub fn open_in_terminal_with(path: String, terminal_bundle_id: String) -> Result
 
     Ok(())
 }
+
+fn normalize_extension_for_default_app(extension: &str) -> Result<String, String> {
+    let trimmed = extension.trim().trim_start_matches('.');
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err("Invalid file extension".to_string());
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Set the system-wide default application for all files with the given extension ("Change All...").
+#[tauri::command]
+pub fn set_default_app_for_extension(extension: String, app_path: String) -> Result<(), String> {
+    let ext = normalize_extension_for_default_app(&extension)?;
+    if !Path::new(&app_path).exists() {
+        return Err(format!("Application does not exist: {app_path}"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_set_default_app_for_extension(
+                extension: *const std::os::raw::c_char,
+                app_path: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> bool;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let c_ext = std::ffi::CString::new(ext.as_str())
+            .map_err(|_| "Extension contains an interior NUL byte".to_string())?;
+        let c_app = std::ffi::CString::new(app_path.as_str())
+            .map_err(|_| "Application path contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe {
+            imageexplorer_set_default_app_for_extension(
+                c_ext.as_ptr(),
+                c_app.as_ptr(),
+                &mut error_ptr,
+            )
+        };
+        if !ok {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                "Failed to update default application".to_string()
+            };
+            return Err(message);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ext;
+        Err("Default application association is only supported on macOS".to_string())
+    }
+}
+
+#[cfg(test)]
+mod default_app_tests {
+    #[test]
+    fn normalize_extension_for_default_app_strips_dot_and_validates() {
+        assert_eq!(
+            super::normalize_extension_for_default_app(".ARW").unwrap(),
+            "arw"
+        );
+        assert!(super::normalize_extension_for_default_app("..").is_err());
+        assert!(super::normalize_extension_for_default_app("jpg/png").is_err());
+    }
+}

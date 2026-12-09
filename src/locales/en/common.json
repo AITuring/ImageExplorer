@@ -191,7 +191,11 @@
     "alias_target": "Alias target",
     "symlink": "Symbolic link",
     "symlink_value": "Symbolic Link",
-    "symlink_target": "Link target"
+    "symlink_target": "Link target",
+    "open_with": "Open with",
+    "change_all": "Change All...",
+    "change_all_done": "Default application updated for .{{ext}} files.",
+    "change_all_failed": "Failed to update default application: {{error}}"
   },
   "folder_sharpness": {
     "title": "Possibly blurry photos",

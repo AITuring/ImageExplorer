@@ -62,6 +62,10 @@ export function FileInfoDialog() {
   } | null>(null);
   const [calculatingSize, setCalculatingSize] = useState(false);
   const [updatingLock, setUpdatingLock] = useState(false);
+  const [recommendedApps, setRecommendedApps] = useState<InstalledApp[]>([]);
+  const [selectedDefaultApp, setSelectedDefaultApp] = useState("");
+  const [savingDefaultApp, setSavingDefaultApp] = useState(false);
+  const [defaultAppMessage, setDefaultAppMessage] = useState<string | null>(null);
   const sizeRequestIdRef = useRef(0);
 
   const multiKey = useMemo(() => entries.map((e) => e.path).join("\u0000"), [entries]);
@@ -70,6 +74,25 @@ export function FileInfoDialog() {
     if (!entry || isMulti) return;
 
     let cancelled = false;
+    setDefaultAppMessage(null);
+    if (!entry.is_dir && entry.extension) {
+      invoke<InstalledApp[]>("get_recommended_apps", { path: entry.path })
+        .then((apps) => {
+          if (!cancelled) {
+            setRecommendedApps(apps);
+            setSelectedDefaultApp(apps[0]?.path ?? "");
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRecommendedApps([]);
+            setSelectedDefaultApp("");
+          }
+        });
+    } else {
+      setRecommendedApps([]);
+      setSelectedDefaultApp("");
+    }
     invoke<FileEntry>("get_file_entry", { path: entry.path })
       .then((freshEntry) => {
         if (!cancelled) setLoadedEntry(freshEntry);
@@ -230,6 +253,27 @@ export function FileInfoDialog() {
     },
     [activeMultiEntries, details, isMulti, notifyParentsUpdated]
   );
+
+  const handleChangeAllDefaultApp = useCallback(async () => {
+    if (!details || isMulti || !details.extension || !selectedDefaultApp) return;
+    setSavingDefaultApp(true);
+    setDefaultAppMessage(null);
+    try {
+      await invoke("set_default_app_for_extension", {
+        extension: details.extension,
+        appPath: selectedDefaultApp,
+      });
+      setDefaultAppMessage(
+        t("file_info.change_all_done", { ext: details.extension.toLowerCase() })
+      );
+    } catch (error) {
+      setDefaultAppMessage(
+        t("file_info.change_all_failed", { error: String(error) })
+      );
+    } finally {
+      setSavingDefaultApp(false);
+    }
+  }, [details, isMulti, selectedDefaultApp, t]);
 
   const handleToggleLocked = useCallback(async () => {
     if (updatingLock) return;
@@ -445,6 +489,40 @@ export function FileInfoDialog() {
             </div>
 
             <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 border-b pb-2">
+              {!details.is_dir && details.extension && recommendedApps.length > 0 && (
+                <>
+                  <dt className="text-muted-foreground">{t("file_info.open_with")}</dt>
+                  <dd className="flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={selectedDefaultApp}
+                        onChange={(e) => {
+                          setSelectedDefaultApp(e.target.value);
+                          setDefaultAppMessage(null);
+                        }}
+                        className="bg-background border-border/70 h-7 min-w-0 flex-1 rounded-md border px-2 text-xs"
+                      >
+                        {recommendedApps.map((app) => (
+                          <option key={app.path} value={app.path}>
+                            {app.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={savingDefaultApp || !selectedDefaultApp}
+                        onClick={() => void handleChangeAllDefaultApp()}
+                        className="border-border/70 hover:bg-accent rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50"
+                      >
+                        {t("file_info.change_all")}
+                      </button>
+                    </div>
+                    {defaultAppMessage && (
+                      <p className="text-muted-foreground text-[11px]">{defaultAppMessage}</p>
+                    )}
+                  </dd>
+                </>
+              )}
               <dt className="text-muted-foreground">{t("file_info.locked")}</dt>
               <dd className="flex flex-wrap items-center gap-2">
                 <button

@@ -191,7 +191,11 @@
     "alias_target": "Alias 目标",
     "symlink": "符号链接",
     "symlink_value": "Symbolic Link",
-    "symlink_target": "链接目标"
+    "symlink_target": "链接目标",
+    "open_with": "打开方式",
+    "change_all": "全部更改...",
+    "change_all_done": "已将 .{{ext}} 文件的默认打开方式更新为所选应用。",
+    "change_all_failed": "更新默认打开方式失败：{{error}}"
   },
   "folder_sharpness": {
     "title": "疑似不清晰的图片",

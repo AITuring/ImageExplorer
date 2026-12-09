@@ -2439,6 +2439,89 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
+
+pub(crate) fn is_icloud_placeholder_name(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".icloud") && name.len() > 8
+}
+
+/// Open the native macOS NSSharingServicePicker (AirDrop, Messages, Mail, etc.) for the given paths.
+#[tauri::command]
+pub fn share_files(paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No files selected to share".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_show_share_picker(
+                paths_json: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> bool;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let json = serde_json::to_string(&paths).map_err(|error| error.to_string())?;
+        let c_json = std::ffi::CString::new(json)
+            .map_err(|_| "Share path contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe { imageexplorer_show_share_picker(c_json.as_ptr(), &mut error_ptr) };
+        if !ok {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                "Failed to open macOS Share sheet".to_string()
+            };
+            return Err(message);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = paths;
+        Err("System Share menu is only supported on macOS".to_string())
+    }
+}
+
+/// Trigger macOS NSFileManager to download an evicted iCloud Drive placeholder item.
+#[tauri::command]
+pub fn download_icloud_item(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_download_ubiquitous_item(
+                path: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> bool;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let c_path = std::ffi::CString::new(path.as_str())
+            .map_err(|_| "Path contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe { imageexplorer_download_ubiquitous_item(c_path.as_ptr(), &mut error_ptr) };
+        if !ok {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                "Failed to download iCloud Drive item".to_string()
+            };
+            return Err(message);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("iCloud Drive download is only supported on macOS".to_string())
+    }
+}
+
 #[tauri::command]
 pub fn exists(path: String) -> bool {
     path_exists(Path::new(&path))
@@ -4665,5 +4748,12 @@ mod file_entry_tests {
         assert!(!unlocked.is_locked);
 
         fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[test]
+    fn icloud_placeholder_detection_matches_macos_evicted_names() {
+        assert!(super::is_icloud_placeholder_name(".IMG_001.ARW.icloud"));
+        assert!(!super::is_icloud_placeholder_name("IMG_001.ARW"));
+        assert!(!super::is_icloud_placeholder_name(".icloud"));
     }
 }
