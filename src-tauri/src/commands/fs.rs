@@ -4813,6 +4813,7 @@ mod file_entry_tests {
     #[test]
     fn unique_alias_path_appends_incrementing_suffix_on_collision() {
         let root = test_root();
+        fs::create_dir_all(&root).expect("create root");
         let source = root.join("photo.jpg");
         fs::write(&source, b"data").expect("write source");
 
@@ -4829,6 +4830,7 @@ mod file_entry_tests {
     #[test]
     fn delete_permanently_removes_files_dirs_and_symlinks_without_following_targets() {
         let root = test_root();
+        fs::create_dir_all(&root).expect("create root");
         let target_file = root.join("keep.txt");
         let symlink_path = root.join("link.txt");
         let nested_dir = root.join("folder");
