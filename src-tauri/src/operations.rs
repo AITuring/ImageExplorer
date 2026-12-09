@@ -61,6 +61,7 @@ pub enum ConflictPolicy {
     KeepBoth,
     Replace,
     Skip,
+    Merge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +134,10 @@ pub struct OperationConflict {
     pub destination: String,
     pub source_is_dir: bool,
     pub destination_is_dir: bool,
+    pub source_size: u64,
+    pub destination_size: u64,
+    pub source_modified: Option<u64>,
+    pub destination_modified: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -942,20 +947,110 @@ pub fn conflicts(paths: Vec<String>, destination: String) -> Vec<OperationConfli
             if !path_exists(&target) {
                 return None;
             }
-            let source_is_dir = fs::metadata(&source)
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false);
-            let destination_is_dir = fs::metadata(&target)
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false);
+            let source_meta = fs::metadata(&source).ok();
+            let target_meta = fs::metadata(&target).ok();
+            let source_is_dir = source_meta.as_ref().is_some_and(|m| m.is_dir());
+            let destination_is_dir = target_meta.as_ref().is_some_and(|m| m.is_dir());
+            let source_size = source_meta.as_ref().map_or(0, |m| m.len());
+            let destination_size = target_meta.as_ref().map_or(0, |m| m.len());
+            let source_modified = source_meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            let destination_modified = target_meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
             Some(OperationConflict {
                 source,
                 destination: target.to_string_lossy().to_string(),
                 source_is_dir,
                 destination_is_dir,
+                source_size,
+                destination_size,
+                source_modified,
+                destination_modified,
             })
         })
         .collect()
+}
+
+
+fn merge_directory_into(source: &Path, destination: &Path, move_items: bool) -> Result<(), String> {
+    if !destination.exists() {
+        fs::create_dir_all(destination).map_err(|error| {
+            format!(
+                "Failed to create merge target {}: {error}",
+                destination.display()
+            )
+        })?;
+    }
+    let entries = fs::read_dir(source)
+        .map_err(|error| format!("Failed to read {}: {error}", source.display()))?;
+    for entry_res in entries {
+        let entry = entry_res.map_err(|error| error.to_string())?;
+        let src_child = entry.path();
+        let dst_child = destination.join(entry.file_name());
+        let meta = fs::symlink_metadata(&src_child)
+            .map_err(|error| format!("Failed to inspect {}: {error}", src_child.display()))?;
+        let file_type = meta.file_type();
+        if file_type.is_dir() && !file_type.is_symlink() {
+            if dst_child.exists() && !dst_child.is_dir() {
+                fs::remove_file(&dst_child).map_err(|error| {
+                    format!("Failed to replace {}: {error}", dst_child.display())
+                })?;
+            }
+            merge_directory_into(&src_child, &dst_child, move_items)?;
+        } else {
+            if path_exists(&dst_child) {
+                let dst_meta = fs::symlink_metadata(&dst_child).ok();
+                if dst_meta
+                    .as_ref()
+                    .is_some_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink())
+                {
+                    fs::remove_dir_all(&dst_child).map_err(|error| {
+                        format!("Failed to replace {}: {error}", dst_child.display())
+                    })?;
+                } else {
+                    fs::remove_file(&dst_child).map_err(|error| {
+                        format!("Failed to replace {}: {error}", dst_child.display())
+                    })?;
+                }
+            }
+            if file_type.is_symlink() {
+                #[cfg(unix)]
+                {
+                    let link_target = fs::read_link(&src_child)
+                        .map_err(|error| format!("Failed to read link: {error}"))?;
+                    std::os::unix::fs::symlink(link_target, &dst_child)
+                        .map_err(|error| format!("Failed to create link: {error}"))?;
+                }
+                if move_items {
+                    fs::remove_file(&src_child).map_err(|error| {
+                        format!("Failed to remove merged source {}: {error}", src_child.display())
+                    })?;
+                }
+            } else if move_items {
+                if fs::rename(&src_child, &dst_child).is_err() {
+                    fs::copy(&src_child, &dst_child).map_err(|error| {
+                        format!("Failed to copy {}: {error}", src_child.display())
+                    })?;
+                    fs::remove_file(&src_child).map_err(|error| {
+                        format!("Failed to remove merged source {}: {error}", src_child.display())
+                    })?;
+                }
+            } else {
+                fs::copy(&src_child, &dst_child)
+                    .map_err(|error| format!("Failed to copy {}: {error}", src_child.display()))?;
+            }
+        }
+    }
+    if move_items {
+        let _ = fs::remove_dir(source);
+    }
+    Ok(())
 }
 
 fn unique_archive_path(base: &Path, directory: bool) -> std::path::PathBuf {
@@ -1562,7 +1657,39 @@ impl OperationManager {
                 continue;
             }
 
-            let replacement = if matches!(request.conflict_policy, ConflictPolicy::Replace) {
+            let is_dir_merge = matches!(request.conflict_policy, ConflictPolicy::Merge)
+                && matches!(request.kind, OperationKind::Copy | OperationKind::Move)
+                && Path::new(path).is_dir()
+                && destination_path
+                    .as_deref()
+                    .is_some_and(|dest| Path::new(dest).is_dir());
+            if is_dir_merge {
+                if let Some(dest) = destination_path.as_deref() {
+                    let move_items = matches!(request.kind, OperationKind::Move);
+                    match merge_directory_into(Path::new(path), Path::new(dest), move_items) {
+                        Ok(()) => {
+                            if let Some(parent) = Path::new(path).parent() {
+                                crate::cache::invalidate_dir_cache(&parent.to_string_lossy());
+                            }
+                            crate::cache::invalidate_dir_cache(dest);
+                            let _ = self.mark_item_resolved(&id, item_index);
+                            self.update(app, &id, |snapshot| {
+                                snapshot.completed_items = snapshot.completed_items.saturating_add(1);
+                            });
+                            continue;
+                        }
+                        Err(error) => {
+                            self.fail_item(app, &id, path, &error);
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            let replacement = if matches!(
+                request.conflict_policy,
+                ConflictPolicy::Replace | ConflictPolicy::Merge
+            ) {
                 match destination_path.as_deref() {
                     Some(destination) => match self.stage_replacement(&id, item_index, destination)
                     {
@@ -3629,6 +3756,67 @@ impl OperationManager {
         Ok(())
     }
 
+    pub fn redo(&self, app: AppHandle, id: &str) -> Result<String, String> {
+        let (kind, request, undo_actions) = {
+            let mut records = self.records.lock().map_err(|e| e.to_string())?;
+            let Some(record) = records.get_mut(id) else {
+                return Err("Operation not found".to_string());
+            };
+            if !matches!(record.snapshot.undo_status, UndoStatus::Completed) {
+                return Err("Only an undone operation can be redone".to_string());
+            }
+            let kind = record.snapshot.kind;
+            let request = record.request.clone();
+            let undo_actions = record.undo_actions.clone();
+            record.snapshot.undo_status = UndoStatus::None;
+            let snapshot = record.snapshot.clone();
+            if let Err(error) = persist_record_map(&records) {
+                eprintln!("Failed to persist redo state: {error}");
+            }
+            self.emit(&app, &snapshot);
+            (kind, request, undo_actions)
+        };
+
+        if let Some(req) = request {
+            return self.start(app, req.kind, req.paths, req.destination, Some(req.conflict_policy));
+        }
+
+        match kind {
+            OperationKind::Rename => {
+                for action in undo_actions {
+                    if let UndoAction::RenameBack { from, to, .. } = action {
+                        crate::commands::fs::rename(from.clone(), to.clone())?;
+                        return self.record_rename(&app, from, to);
+                    }
+                }
+                Err("No rename target available to redo".to_string())
+            }
+            OperationKind::CreateFile => {
+                for action in undo_actions {
+                    if let UndoAction::RemoveCreated { path, .. } = action {
+                        let created = crate::commands::fs::create_file(path)?;
+                        return self.record_created_path(&app, OperationKind::CreateFile, created);
+                    }
+                }
+                Err("No created file path available to redo".to_string())
+            }
+            OperationKind::CreateDirectory => {
+                for action in undo_actions {
+                    if let UndoAction::RemoveCreated { path, .. } = action {
+                        let created = crate::commands::fs::create_directory(path)?;
+                        return self.record_created_path(
+                            &app,
+                            OperationKind::CreateDirectory,
+                            created,
+                        );
+                    }
+                }
+                Err("No created directory path available to redo".to_string())
+            }
+            _ => Err("This operation type cannot be redone".to_string()),
+        }
+    }
+
     pub fn retry(&self, app: AppHandle, id: &str) -> Result<(), String> {
         let request = {
             let records = self.records.lock().map_err(|error| error.to_string())?;
@@ -3894,6 +4082,15 @@ pub fn undo_file_operation(
     operation_id: String,
 ) -> Result<(), String> {
     manager.undo(app, &operation_id)
+}
+
+#[tauri::command]
+pub fn redo_file_operation(
+    app: AppHandle,
+    manager: State<'_, OperationManager>,
+    operation_id: String,
+) -> Result<String, String> {
+    manager.redo(app, &operation_id)
 }
 
 #[tauri::command]
@@ -4265,5 +4462,36 @@ mod tests {
         .expect("repeating a completed restore should be safe");
 
         fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[test]
+    fn merge_directory_preserves_existing_files_and_merges_new_ones() {
+        let root = test_root("merge-dir");
+        let src = root.join("src_folder");
+        let dst = root.join("dst_folder");
+        fs::create_dir_all(src.join("nested")).expect("create src");
+        fs::create_dir_all(dst.join("nested")).expect("create dst");
+        fs::write(src.join("new.txt"), b"from-src").expect("write src new");
+        fs::write(src.join("nested/shared.txt"), b"updated").expect("write src shared");
+        fs::write(dst.join("existing.txt"), b"keep-me").expect("write dst existing");
+        fs::write(dst.join("nested/shared.txt"), b"old").expect("write dst shared");
+
+        super::merge_directory_into(&src, &dst, false).expect("merge copy");
+
+        assert_eq!(
+            fs::read_to_string(dst.join("existing.txt")).expect("read existing"),
+            "keep-me"
+        );
+        assert_eq!(
+            fs::read_to_string(dst.join("new.txt")).expect("read new"),
+            "from-src"
+        );
+        assert_eq!(
+            fs::read_to_string(dst.join("nested/shared.txt")).expect("read shared"),
+            "updated"
+        );
+        assert!(src.join("new.txt").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

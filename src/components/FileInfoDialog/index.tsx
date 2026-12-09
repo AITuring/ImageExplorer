@@ -62,6 +62,11 @@ export function FileInfoDialog() {
   } | null>(null);
   const [calculatingSize, setCalculatingSize] = useState(false);
   const [updatingLock, setUpdatingLock] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [savingComment, setSavingComment] = useState(false);
+  const [commentSaved, setCommentSaved] = useState(false);
+  const [permMode, setPermMode] = useState<number | null>(null);
+  const [savingPerm, setSavingPerm] = useState(false);
   const sizeRequestIdRef = useRef(0);
 
   const multiKey = useMemo(() => entries.map((e) => e.path).join("\u0000"), [entries]);
@@ -72,11 +77,27 @@ export function FileInfoDialog() {
     let cancelled = false;
     invoke<FileEntry>("get_file_entry", { path: entry.path })
       .then((freshEntry) => {
-        if (!cancelled) setLoadedEntry(freshEntry);
+        if (!cancelled) {
+          setLoadedEntry(freshEntry);
+          if (typeof freshEntry.unix_mode === "number") {
+            setPermMode(freshEntry.unix_mode & 0o777);
+          }
+        }
       })
       .catch(() => {
         // Search results can refer to an item that disappeared. The original
         // lightweight entry remains useful and keeps the dialog readable.
+      });
+    if (entry.unix_mode !== undefined && entry.unix_mode !== null) {
+      setPermMode(entry.unix_mode & 0o777);
+    }
+    setCommentSaved(false);
+    invoke<string>("get_file_comment", { path: entry.path })
+      .then((value) => {
+        if (!cancelled) setCommentText(value);
+      })
+      .catch(() => {
+        if (!cancelled) setCommentText("");
       });
     return () => {
       cancelled = true;
@@ -288,6 +309,60 @@ export function FileInfoDialog() {
     }
     return calculatingSize ? t("file_info.size_calculating") : "—";
   }, [calculatingSize, details, matchingDirSize, t]);
+
+  const handleSaveComment = useCallback(async () => {
+    if (!details || isMulti) return;
+    setSavingComment(true);
+    setCommentSaved(false);
+    try {
+      await invoke("set_file_comment", { path: details.path, comment: commentText });
+      setCommentSaved(true);
+    } catch (error) {
+      alert(t("file_info.comment_failed", { error: String(error) }));
+    } finally {
+      setSavingComment(false);
+    }
+  }, [commentText, details, isMulti, t]);
+
+  const setRolePermission = useCallback(
+    (shift: number, level: "rw" | "ro" | "none") => {
+      const base = permMode ?? (details?.unix_mode ? details.unix_mode & 0o777 : 0o644);
+      const execBit = (base >> shift) & 1;
+      const rwBits = level === "rw" ? 6 : level === "ro" ? 4 : 0;
+      const nextBits = level === "none" ? 0 : rwBits | (details?.is_dir ? 1 : execBit);
+      const cleared = base & ~(0o7 << shift);
+      setPermMode(cleared | (nextBits << shift));
+    },
+    [details?.is_dir, details?.unix_mode, permMode]
+  );
+
+  const getRolePermission = useCallback(
+    (shift: number): "rw" | "ro" | "none" => {
+      const base = permMode ?? (details?.unix_mode ? details.unix_mode & 0o777 : 0o644);
+      const bits = (base >> shift) & 0o7;
+      if ((bits & 6) === 6) return "rw";
+      if ((bits & 4) === 4) return "ro";
+      return "none";
+    },
+    [details?.unix_mode, permMode]
+  );
+
+  const handleApplyPermissions = useCallback(async () => {
+    if (!details || isMulti || permMode === null) return;
+    setSavingPerm(true);
+    try {
+      const applied = await invoke<number>("set_file_permissions", {
+        path: details.path,
+        mode: permMode,
+      });
+      setLoadedEntry({ ...details, unix_mode: applied });
+      setPermMode(applied);
+    } catch (error) {
+      alert(t("file_info.permissions_failed", { error: String(error) }));
+    } finally {
+      setSavingPerm(false);
+    }
+  }, [details, isMulti, permMode, t]);
 
   const rows = useMemo(() => {
     if (!details || isMulti) return [];
@@ -581,6 +656,80 @@ export function FileInfoDialog() {
                 <span className="text-muted-foreground text-xs">{t("file_info.locked_hint")}</span>
               </dd>
             </div>
+
+            <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-3 border-b pb-2">
+              <dt className="text-muted-foreground pt-1">{t("file_info.comments")}</dt>
+              <dd className="space-y-1.5">
+                <textarea
+                  value={commentText}
+                  onChange={(event) => {
+                    setCommentText(event.target.value);
+                    setCommentSaved(false);
+                  }}
+                  rows={2}
+                  placeholder={t("file_info.comments_placeholder")}
+                  className="border-input bg-background w-full resize-none rounded-md border px-2 py-1 text-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingComment}
+                    onClick={() => void handleSaveComment()}
+                    className="border-border hover:bg-accent rounded border px-2 py-0.5 text-xs font-medium disabled:opacity-50"
+                  >
+                    {t("file_info.save_comment")}
+                  </button>
+                  {commentSaved && (
+                    <span className="text-muted-foreground text-xs">
+                      {t("file_info.comment_saved")}
+                    </span>
+                  )}
+                </div>
+              </dd>
+            </div>
+
+            {permMode !== null && (
+              <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-3 border-b pb-2">
+                <dt className="text-muted-foreground pt-1">{t("file_info.permissions_edit")}</dt>
+                <dd className="space-y-1.5">
+                  {(
+                    [
+                      [6, "file_info.perm_owner"],
+                      [3, "file_info.perm_group"],
+                      [0, "file_info.perm_others"],
+                    ] as const
+                  ).map(([shift, labelKey]) => (
+                    <div key={shift} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">{t(labelKey)}</span>
+                      <select
+                        value={getRolePermission(shift)}
+                        onChange={(event) =>
+                          setRolePermission(shift, event.target.value as "rw" | "ro" | "none")
+                        }
+                        className="border-input bg-background rounded border px-1.5 py-0.5 text-xs"
+                      >
+                        <option value="rw">{t("file_info.perm_rw")}</option>
+                        <option value="ro">{t("file_info.perm_ro")}</option>
+                        <option value="none">{t("file_info.perm_none")}</option>
+                      </select>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-0.5">
+                    <span className="text-muted-foreground font-mono text-xs">
+                      0{permMode.toString(8).padStart(3, "0")}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingPerm}
+                      onClick={() => void handleApplyPermissions()}
+                      className="border-border hover:bg-accent rounded border px-2 py-0.5 text-xs font-medium disabled:opacity-50"
+                    >
+                      {t("file_info.apply_permissions")}
+                    </button>
+                  </div>
+                </dd>
+              </div>
+            )}
 
             {rows.map(([label, value]) => (
               <div

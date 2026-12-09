@@ -1,3 +1,4 @@
+#include <sys/xattr.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreImage/CoreImage.h>
@@ -2313,5 +2314,77 @@ void imageexplorer_disable_auto_window_tabbing(void) {
         if ([NSWindow respondsToSelector:@selector(setAllowsAutomaticWindowTabbing:)]) {
             [NSWindow setAllowsAutomaticWindowTabbing:NO];
         }
+    }
+}
+
+// Read Finder Spotlight comment from com.apple.metadata:kMDItemFinderComment xattr.
+char *imageexplorer_get_finder_comment(const char *path) {
+    if (path == NULL) {
+        return NULL;
+    }
+    @autoreleasepool {
+        const char *attrName = "com.apple.metadata:kMDItemFinderComment";
+        ssize_t len = getxattr(path, attrName, NULL, 0, 0, XATTR_NOFOLLOW);
+        if (len <= 0 || len > 1024 * 1024) {
+            return NULL;
+        }
+        NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)len];
+        ssize_t readLen = getxattr(path, attrName, data.mutableBytes, (size_t)len, 0, XATTR_NOFOLLOW);
+        if (readLen <= 0) {
+            return NULL;
+        }
+        id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                             options:NSPropertyListImmutable
+                                                              format:NULL
+                                                               error:NULL];
+        if ([plist isKindOfClass:[NSString class]]) {
+            return imageexplorer_copy_utf8((NSString *)plist);
+        }
+        NSString *plain = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        return plain ? imageexplorer_copy_utf8(plain) : NULL;
+    }
+}
+
+// Write or clear Finder Spotlight comment in com.apple.metadata:kMDItemFinderComment xattr.
+int imageexplorer_set_finder_comment(const char *path, const char *comment, char **outError) {
+    if (outError != NULL) {
+        *outError = NULL;
+    }
+    if (path == NULL) {
+        return 0;
+    }
+    @autoreleasepool {
+        const char *attrName = "com.apple.metadata:kMDItemFinderComment";
+        NSString *text = comment != NULL ? [NSString stringWithUTF8String:comment] : @"";
+        if (text == nil || text.length == 0) {
+            int rc = removexattr(path, attrName, XATTR_NOFOLLOW);
+            if (rc == 0 || errno == ENOATTR) {
+                return 1;
+            }
+            if (outError != NULL) {
+                *outError = imageexplorer_copy_utf8([NSString stringWithUTF8String:strerror(errno)]);
+            }
+            return 0;
+        }
+        NSError *error = nil;
+        NSData *plistData = [NSPropertyListSerialization
+            dataWithPropertyList:text
+                          format:NSPropertyListBinaryFormat_v1_0
+                         options:0
+                           error:&error];
+        if (plistData == nil) {
+            if (outError != NULL && error != nil) {
+                *outError = imageexplorer_copy_utf8(error.localizedDescription);
+            }
+            return 0;
+        }
+        int rc = setxattr(path, attrName, plistData.bytes, plistData.length, 0, XATTR_NOFOLLOW);
+        if (rc != 0) {
+            if (outError != NULL) {
+                *outError = imageexplorer_copy_utf8([NSString stringWithUTF8String:strerror(errno)]);
+            }
+            return 0;
+        }
+        return 1;
     }
 }

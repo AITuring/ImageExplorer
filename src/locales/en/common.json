@@ -142,7 +142,11 @@
     "undo": "Undo operation",
     "undo_retry": "Retry undo",
     "undo_in_progress": "Undoing…",
-    "undo_completed": "Undone"
+    "undo_completed": "Undone",
+    "conflict_merge": "Merge folders (combine contents and replace older duplicates)",
+    "conflict_source_meta": "Source: {{size}} · {{modified}}",
+    "conflict_dest_meta": "Existing: {{size}} · {{modified}}",
+    "redo": "Redo operation"
   },
   "trash": {
     "title": "Trash",
@@ -191,7 +195,21 @@
     "alias_target": "Alias target",
     "symlink": "Symbolic link",
     "symlink_value": "Symbolic Link",
-    "symlink_target": "Link target"
+    "symlink_target": "Link target",
+    "comments": "Comments",
+    "comments_placeholder": "Add Spotlight comment…",
+    "save_comment": "Save",
+    "comment_saved": "Saved",
+    "comment_failed": "Could not update comment: {{error}}",
+    "permissions_edit": "Edit permissions",
+    "perm_owner": "Owner",
+    "perm_group": "Group",
+    "perm_others": "Others",
+    "perm_rw": "Read & Write",
+    "perm_ro": "Read Only",
+    "perm_none": "No Access",
+    "apply_permissions": "Apply",
+    "permissions_failed": "Could not update permissions: {{error}}"
   },
   "folder_sharpness": {
     "title": "Possibly blurry photos",

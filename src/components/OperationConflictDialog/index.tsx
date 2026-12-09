@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { formatFileSize } from "@/utils/format";
 import {
   useOperationConflict,
   type FileOperationConflictDecision,
@@ -18,6 +19,11 @@ import {
 function itemName(path: string) {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] || path;
+}
+
+function formatConflictDate(epochSeconds?: number | null) {
+  if (!epochSeconds) return "—";
+  return new Date(epochSeconds * 1000).toLocaleString();
 }
 
 export function OperationConflictDialog() {
@@ -45,7 +51,26 @@ function ConflictDialogBody({
   onResolve: (decision: FileOperationConflictDecision) => void;
 }) {
   const { t } = useTranslation();
-  const [decision, setDecision] = useState<FileOperationConflictDecision>("keep_both");
+  const hasDirMergeConflict = pending.conflicts.some(
+    (conflict) => conflict.source_is_dir && conflict.destination_is_dir
+  );
+  const [decision, setDecision] = useState<FileOperationConflictDecision>(
+    hasDirMergeConflict ? "merge" : "keep_both"
+  );
+
+  const policyOptions: ReadonlyArray<readonly [FileOperationConflictDecision, string]> =
+    hasDirMergeConflict
+      ? [
+          ["merge", "conflict_merge"],
+          ["keep_both", "conflict_keep_both"],
+          ["replace", "conflict_replace"],
+          ["skip", "conflict_skip"],
+        ]
+      : [
+          ["keep_both", "conflict_keep_both"],
+          ["replace", "conflict_replace"],
+          ["skip", "conflict_skip"],
+        ];
 
   return (
     <>
@@ -59,14 +84,32 @@ function ConflictDialogBody({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="bg-muted/40 max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+      <div className="bg-muted/40 max-h-56 space-y-2.5 overflow-y-auto rounded-md border p-3">
         {pending.conflicts.slice(0, 8).map((conflict) => (
-          <div key={`${conflict.source}:${conflict.destination}`} className="min-w-0 text-sm">
+          <div
+            key={`${conflict.source}:${conflict.destination}`}
+            className="border-border/50 min-w-0 space-y-0.5 border-b pb-2 text-sm last:border-b-0 last:pb-0"
+          >
             <div className="truncate font-medium" title={conflict.source}>
               {itemName(conflict.source)}
             </div>
-            <div className="text-muted-foreground truncate text-xs" title={conflict.destination}>
-              {t("operations.conflict_existing", { path: itemName(conflict.destination) })}
+            <div className="text-muted-foreground grid grid-cols-1 gap-0.5 text-xs sm:grid-cols-2">
+              <span className="truncate" title={conflict.source}>
+                {t("operations.conflict_source_meta", {
+                  size: conflict.source_is_dir
+                    ? t("file_info.folder")
+                    : formatFileSize(conflict.source_size ?? 0),
+                  modified: formatConflictDate(conflict.source_modified),
+                })}
+              </span>
+              <span className="truncate" title={conflict.destination}>
+                {t("operations.conflict_dest_meta", {
+                  size: conflict.destination_is_dir
+                    ? t("file_info.folder")
+                    : formatFileSize(conflict.destination_size ?? 0),
+                  modified: formatConflictDate(conflict.destination_modified),
+                })}
+              </span>
             </div>
           </div>
         ))}
@@ -79,13 +122,7 @@ function ConflictDialogBody({
 
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{t("operations.conflict_action")}</legend>
-        {(
-          [
-            ["keep_both", "conflict_keep_both"],
-            ["replace", "conflict_replace"],
-            ["skip", "conflict_skip"],
-          ] as const
-        ).map(([value, labelKey]) => (
+        {policyOptions.map(([value, labelKey]) => (
           <label
             key={value}
             className="hover:bg-accent flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2"

@@ -32,10 +32,11 @@ use commands::drag::{get_native_drag_file_paths, start_native_file_drag};
 use commands::fs::{
     batch_rename, calculate_directory_size, cancel_directory_size, check_full_disk_access,
     copy_file, create_directory, create_file, delete_to_trash, eject_volume, exists,
-    get_disk_space, get_entries, get_file_entry, get_home_dir, get_mounted_volumes, get_parent_dir,
-    move_file, open_file, open_in_terminal, open_url, read_camera_af_metadata, read_image_base64,
-    read_image_dimensions, read_image_metadata, read_text_file, rename, resolve_original_path,
-    set_file_locked, set_file_tags, toggle_file_tag, DirectorySizeState,
+    get_disk_space, get_entries, get_file_comment, get_file_entry, get_home_dir,
+    get_mounted_volumes, get_parent_dir, move_file, open_file, open_in_terminal, open_url,
+    read_camera_af_metadata, read_image_base64, read_image_dimensions, read_image_metadata,
+    read_text_file, rename, resolve_original_path, set_file_comment, set_file_locked,
+    set_file_permissions, set_file_tags, toggle_file_tag, DirectorySizeState,
 };
 use commands::search::{
     cancel_directory_search, get_smart_files, search_directory, search_files, DirectorySearchState,
@@ -50,7 +51,8 @@ use index::{create_shared_index, IndexedFile, SharedIndex};
 use operations::{
     cancel_file_operation, clear_file_operation, create_directory_with_history,
     create_file_with_history, get_file_operation_conflicts, get_file_operations,
-    rename_with_history, retry_file_operation, start_compress_operation, start_copy_operation,
+    redo_file_operation, rename_with_history, retry_file_operation, start_compress_operation,
+    start_copy_operation,
     start_delete_operation, start_extract_operation, start_move_operation, undo_file_operation,
     OperationManager,
 };
@@ -1496,6 +1498,9 @@ pub fn run() {
             calculate_directory_size,
             cancel_directory_size,
             set_file_locked,
+            set_file_permissions,
+            get_file_comment,
+            set_file_comment,
             set_file_tags,
             toggle_file_tag,
             resolve_original_path,
@@ -1594,6 +1599,7 @@ pub fn run() {
             cancel_file_operation,
             retry_file_operation,
             undo_file_operation,
+            redo_file_operation,
             list_trash,
             restore_trash_entry,
             empty_trash,

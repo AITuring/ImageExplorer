@@ -2439,6 +2439,104 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
+/// Update POSIX permission bits (0o000..=0o777) for a file or folder.
+#[tauri::command]
+pub fn set_file_permissions(path: String, mode: u32) -> Result<u32, String> {
+    let target = Path::new(&path);
+    if !path_exists(target) {
+        return Err(format!("Path does not exist: {path}"));
+    }
+    let masked = mode & 0o777;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(masked);
+        fs::set_permissions(target, perms)
+            .map_err(|error| format!("Failed to update permissions for {path}: {error}"))?;
+        if let Some(parent) = target.parent() {
+            crate::cache::invalidate_dir_cache(&parent.to_string_lossy());
+        }
+        Ok(masked)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = masked;
+        Err("POSIX permission editing is not supported on this platform".to_string())
+    }
+}
+
+/// Read the Finder Spotlight comment attached to a file or folder.
+#[tauri::command]
+pub fn get_file_comment(path: String) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_get_finder_comment(
+                path: *const std::os::raw::c_char,
+            ) -> *mut std::os::raw::c_char;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let c_path = std::ffi::CString::new(path.as_str())
+            .map_err(|_| "Path contains an interior NUL byte".to_string())?;
+        let ptr = unsafe { imageexplorer_get_finder_comment(c_path.as_ptr()) };
+        if ptr.is_null() {
+            return Ok(String::new());
+        }
+        let value = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { imageexplorer_free_c_string(ptr) };
+        Ok(value)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(String::new())
+    }
+}
+
+/// Write or clear the Finder Spotlight comment attached to a file or folder.
+#[tauri::command]
+pub fn set_file_comment(path: String, comment: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_set_finder_comment(
+                path: *const std::os::raw::c_char,
+                comment: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> std::ffi::c_int;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let c_path = std::ffi::CString::new(path.as_str())
+            .map_err(|_| "Path contains an interior NUL byte".to_string())?;
+        let c_comment = std::ffi::CString::new(comment.as_str())
+            .map_err(|_| "Comment contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe {
+            imageexplorer_set_finder_comment(c_path.as_ptr(), c_comment.as_ptr(), &mut error_ptr)
+        };
+        if ok == 0 {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                format!("Failed to update Finder comment for {path}")
+            };
+            return Err(message);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, comment);
+        Err("Finder comments are only supported on macOS".to_string())
+    }
+}
+
 #[tauri::command]
 pub fn exists(path: String) -> bool {
     path_exists(Path::new(&path))
