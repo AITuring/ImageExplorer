@@ -15,6 +15,8 @@ import { useSplitView } from "@/stores/splitView";
 import { settingsManager } from "@/lib/store";
 import { windowManager } from "@/lib/windowManager";
 import { SMART_FOLDER_PREFIX } from "@/constants/config";
+import { useTranslation } from "react-i18next";
+import { promptAndConnectToServer } from "@/lib/connectServer";
 
 function isModifierPressed(event: KeyboardEvent): boolean {
   return event.metaKey || event.ctrlKey;
@@ -38,6 +40,7 @@ const FILE_VIEW_ONLY_MENU_COMMANDS = new Set([
 ]);
 
 export function useTabShortcuts() {
+  const { t } = useTranslation();
   const { tabs, activeTabId, addTab, closeTab, setActiveTab, activeTab, navigate, homePath } =
     useTabs();
   const [legacyTabNumberShortcuts] = useSetting<boolean>("legacy_cmd_number_tabs", false);
@@ -136,9 +139,22 @@ export function useTabShortcuts() {
     ];
   }, [activeTab?.path, homePath, navigate, showHiddenFiles]);
 
+  const connectServerCommand = useMemo<AppCommand<void>>(
+    () => ({
+      id: "go.connect-to-server",
+      enabled: () => getCurrentKeyboardCommandScope() === "file-view",
+      run: async () => {
+        await promptAndConnectToServer(t("sidebar.connect_server_prompt"), (error) =>
+          t("sidebar.connect_server_failed", { error })
+        );
+      },
+    }),
+    [t]
+  );
+
   useEffect(() => {
-    return registerAppCommands([...globalMenuCommands, ...editCommands]);
-  }, [globalMenuCommands]);
+    return registerAppCommands([...globalMenuCommands, connectServerCommand, ...editCommands]);
+  }, [connectServerCommand, globalMenuCommands]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -212,6 +228,16 @@ export function useTabShortcuts() {
         },
       },
       {
+        id: "go.connect-to-server",
+        scope: "file-view",
+        matches: (event) => matchesModifiedKey(event, "k"),
+        run: () => {
+          void promptAndConnectToServer(t("sidebar.connect_server_prompt"), (error) =>
+            t("sidebar.connect_server_failed", { error })
+          );
+        },
+      },
+      {
         id: "tabs.switch-by-number",
         scope: "file-view",
         matches: (event) =>
@@ -224,5 +250,5 @@ export function useTabShortcuts() {
         },
       },
     ]);
-  }, [tabs, activeTabId, activeTab, addTab, closeTab, setActiveTab, legacyTabNumberShortcuts]);
+  }, [tabs, activeTabId, activeTab, addTab, closeTab, setActiveTab, legacyTabNumberShortcuts, t]);
 }

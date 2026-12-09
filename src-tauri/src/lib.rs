@@ -31,15 +31,17 @@ use commands::clipboard::{consume_cut_file_clipboard, read_file_clipboard, write
 use commands::drag::{get_native_drag_file_paths, start_native_file_drag};
 use commands::fs::{
     batch_rename, calculate_directory_size, cancel_directory_size, check_full_disk_access,
-    copy_file, create_alias, create_directory, create_file, delete_permanently, delete_to_trash,
-    eject_volume, exists, get_disk_space, get_entries, get_file_comment, get_file_entry, get_home_dir,
-    get_mounted_volumes, get_parent_dir, move_file, open_file, open_in_terminal, open_url,
-    read_camera_af_metadata, read_image_base64, read_image_dimensions, read_image_metadata,
-    read_text_file, rename, resolve_original_path, set_file_comment, set_file_locked,
+    connect_to_server, copy_file, create_alias, create_directory, create_file, delete_permanently,
+    delete_to_trash, eject_volume, exists, get_disk_space, get_entries, get_file_comment,
+    get_file_entry, get_home_dir, get_mounted_volumes, get_parent_dir, move_file, open_file,
+    open_in_terminal, open_url, read_camera_af_metadata, read_image_base64, read_image_dimensions,
+    read_image_metadata, read_text_file, rename, resolve_original_path,
+    restore_directory_bookmarks, save_directory_bookmark, set_file_comment, set_file_locked,
     set_file_permissions, set_file_tags, toggle_file_tag, DirectorySizeState,
 };
 use commands::search::{
-    cancel_directory_search, get_smart_files, search_directory, search_files, DirectorySearchState,
+    cancel_directory_search, get_smart_files, search_directory, search_files, search_spotlight,
+    DirectorySearchState,
 };
 use commands::watcher::{stop_watching, unwatch_directory, watch_directory, WatcherState};
 use db::{
@@ -1505,6 +1507,9 @@ pub fn run() {
             get_home_dir,
             get_mounted_volumes,
             eject_volume,
+            connect_to_server,
+            save_directory_bookmark,
+            restore_directory_bookmarks,
             get_disk_space,
             calculate_directory_size,
             cancel_directory_size,
@@ -1535,6 +1540,7 @@ pub fn run() {
             stop_watching,
             search_files,
             search_directory,
+            search_spotlight,
             cancel_directory_search,
             search_indexed,
             get_cached_photo_features,

@@ -20,7 +20,7 @@ import { parseTabSession, TAB_SESSION_STORAGE_KEY } from "@/lib/tabSession";
 import { OperationCenter } from "@/components/OperationCenter";
 import { OperationConflictDialog } from "@/components/OperationConflictDialog";
 import { FileInfoDialog } from "@/components/FileInfoDialog";
-import { ensureDirectoryAccess } from "@/lib/directoryAccess";
+import { ensureDirectoryAccess, restoreDirectoryBookmarks } from "@/lib/directoryAccess";
 import { useLocations } from "@/stores/locations";
 import { useClipboard } from "@/stores/clipboard";
 import { useSplitView } from "@/stores/splitView";
@@ -109,8 +109,16 @@ function App() {
     }
   }, [language, i18n]);
 
-  const { activeTab, tabs, initTabs, restoreTabs, navigate, addTransferredTab, setHomePath, closeTab } =
-    useTabs();
+  const {
+    activeTab,
+    tabs,
+    initTabs,
+    restoreTabs,
+    navigate,
+    addTransferredTab,
+    setHomePath,
+    closeTab,
+  } = useTabs();
   const hydrateLocations = useLocations((state) => state.hydrate);
   const addRecentLocation = useLocations((state) => state.addRecentLocation);
   const locationsHydrated = useLocations((state) => state.hydrated);
@@ -366,10 +374,11 @@ function App() {
 
     async function init() {
       try {
-        // 并行初始化：获取主目录 + 加载设置
+        // 并行初始化：获取主目录 + 加载设置 + 恢复 macOS 安全作用域书签
         const [homePath, savedLang] = await Promise.all([
           invoke<string>("get_home_dir"),
           settingsManager.getLanguage(),
+          restoreDirectoryBookmarks(),
         ]);
 
         if (savedLang && savedLang !== "system") {
@@ -448,7 +457,7 @@ function App() {
     init();
 
     // 移除旧的手动监听逻辑，改由 useSetting + useEffect 处理
-  }, [addTransferredTab, initTabs, setHomePath, i18n]); // 只在组件挂载时执行一次
+  }, [addTransferredTab, initTabs, restoreTabs, setHomePath, i18n]); // 只在组件挂载时执行一次
 
   return (
     <div
