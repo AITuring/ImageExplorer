@@ -19,6 +19,9 @@ import {
   X,
   LogOut,
   Loader2,
+  Server,
+  Sparkles,
+  Plus,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AppContextMenu } from "@/components/AppContextMenu";
@@ -27,6 +30,9 @@ import { filterHiddenEntries } from "@/utils/file";
 import { useSetting } from "@/hooks/useSetting";
 import { useTrashDialog } from "@/stores/trashDialog";
 import { getLocationName, useLocations } from "@/stores/locations";
+import { useSmartFolders } from "@/stores/smartFolders";
+import { buildSpotlightSmartPath } from "@/lib/smartFolders";
+import { promptAndConnectToServer } from "@/lib/connectServer";
 import { FINDER_TAG_PRESETS } from "@/lib/finderTags";
 import { SMART_FOLDER_PREFIX } from "@/constants/config";
 import {
@@ -435,6 +441,10 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
   const removeRecentLocation = useLocations((state) => state.removeRecentLocation);
   const hideSidebarPath = useLocations((state) => state.hideSidebarPath);
   const restoreSidebarPaths = useLocations((state) => state.restoreSidebarPaths);
+  const smartFolders = useSmartFolders((state) => state.folders);
+  const hydrateSmartFolders = useSmartFolders((state) => state.hydrate);
+  const addSmartFolder = useSmartFolders((state) => state.addFolder);
+  const removeSmartFolder = useSmartFolders((state) => state.removeFolder);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [home, setHome] = useState<string>("");
   const [mountedVolumes, setMountedVolumes] = useState<MountedVolume[]>([]);
@@ -645,7 +655,31 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
 
   useEffect(() => {
     invoke<string>("get_home_dir").then(setHome).catch(console.error);
-  }, []);
+    void hydrateSmartFolders();
+  }, [hydrateSmartFolders]);
+
+  const handleConnectServer = useCallback(() => {
+    void promptAndConnectToServer(t("sidebar.connect_server_prompt"), (error) =>
+      t("sidebar.connect_server_failed", { error })
+    );
+  }, [t]);
+
+  const handleCreateSmartFolder = useCallback(() => {
+    const query = window.prompt(t("sidebar.smart_folder_query_prompt"), "");
+    if (!query || !query.trim()) return;
+    const defaultName = query.trim().slice(0, 24);
+    const name = window.prompt(t("sidebar.smart_folder_name_prompt"), defaultName);
+    if (!name || !name.trim()) return;
+    void addSmartFolder({
+      name: name.trim(),
+      query: query.trim(),
+      content: true,
+    }).then((created) => {
+      if (created) {
+        onNavigate(buildSpotlightSmartPath(created));
+      }
+    });
+  }, [addSmartFolder, onNavigate, t]);
 
   // Finder 的“位置”由 macOS NSWorkspace 卷挂载/卸载通知实时推送更新，
   // 并在窗口重新聚焦时做兜底同步，彻底消除每 3 秒一次的后台轮询唤醒。
@@ -849,9 +883,20 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
           </div>
         </section>
 
-        {mountedVolumes.length > 0 && (
-          <section>
+        <section>
+          <div className="flex items-center justify-between pr-2">
             <h3 className="finder-sidebar-section-title">{t("sidebar.locations")}</h3>
+            <button
+              type="button"
+              onClick={handleConnectServer}
+              title={t("sidebar.connect_server")}
+              aria-label={t("sidebar.connect_server")}
+              className="text-muted-foreground hover:text-foreground rounded p-0.5 transition-colors"
+            >
+              <Server className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {mountedVolumes.length > 0 && (
             <div className="space-y-0.5">
               {mountedVolumes
                 .filter((volume) => !hiddenSidebarPaths.includes(volume.path))
@@ -931,8 +976,70 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
                   );
                 })}
             </div>
-          </section>
-        )}
+          )}
+        </section>
+
+        {/* 自定义 Spotlight 智能文件夹 */}
+        <section>
+          <div className="flex items-center justify-between pr-2">
+            <h3 className="finder-sidebar-section-title">{t("sidebar.smart_folders")}</h3>
+            <button
+              type="button"
+              onClick={handleCreateSmartFolder}
+              title={t("sidebar.add_smart_folder")}
+              aria-label={t("sidebar.add_smart_folder")}
+              className="text-muted-foreground hover:text-foreground rounded p-0.5 transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {smartFolders.length > 0 && (
+            <div className="space-y-0.5">
+              {smartFolders.map((folder) => {
+                const smartPath = buildSpotlightSmartPath(folder);
+                const active = currentPath === smartPath;
+                return (
+                  <div
+                    key={folder.id}
+                    className="finder-sidebar-row group flex min-w-0 items-center"
+                    data-active={active}
+                  >
+                    <button
+                      type="button"
+                      className="flex min-h-[29px] min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1 text-left text-[13px]"
+                      aria-current={active ? "page" : undefined}
+                      onClick={(e) =>
+                        handleSidebarItemClick(e, smartPath, onNavigate, handleOpenInNewTab)
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          handleOpenInNewTab(smartPath);
+                        }
+                      }}
+                      title={folder.query}
+                    >
+                      <Sparkles
+                        className="finder-sidebar-icon h-[15px] w-[15px] shrink-0 text-purple-500"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{folder.name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground mr-1.5 rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100"
+                      onClick={() => void removeSmartFolder(folder.id)}
+                      aria-label={t("sidebar.remove_smart_folder", { name: folder.name })}
+                      title={t("sidebar.remove_smart_folder", { name: folder.name })}
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Finder 颜色标签 */}
         <section>

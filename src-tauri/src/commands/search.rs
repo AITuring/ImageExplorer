@@ -368,6 +368,163 @@ fn find_files_by_finder_tag(tag: &str, limit: usize) -> Result<Vec<SmartFileEntr
     Ok(results)
 }
 
+fn escape_mdfind_literal(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('*', "")
+}
+
+fn spotlight_kind_clause(kind: &str) -> Option<&'static str> {
+    match kind {
+        "images" => Some("kMDItemContentTypeTree == 'public.image'"),
+        "videos" => Some("kMDItemContentTypeTree == 'public.movie'"),
+        "audio" => Some("kMDItemContentTypeTree == 'public.audio'"),
+        "documents" => Some(
+            "(kMDItemContentTypeTree == 'public.text' || kMDItemContentTypeTree == 'com.adobe.pdf' || kMDItemContentTypeTree == 'public.presentation' || kMDItemContentTypeTree == 'public.spreadsheet')",
+        ),
+        "archives" => Some("kMDItemContentTypeTree == 'public.archive'"),
+        _ => None,
+    }
+}
+
+fn build_spotlight_predicate(query: &str, kind: Option<&str>, content: bool) -> Option<String> {
+    let mut clauses = Vec::new();
+    let trimmed = query.trim();
+    if !trimmed.is_empty() {
+        let escaped = escape_mdfind_literal(trimmed);
+        if content {
+            clauses.push(format!(
+                "(kMDItemDisplayName == \"*{escaped}*\"cdw || kMDItemTextContent == \"*{escaped}*\"cdw)"
+            ));
+        } else {
+            clauses.push(format!("kMDItemDisplayName == \"*{escaped}*\"cdw"));
+        }
+    }
+    if let Some(kind_str) = kind {
+        if let Some(kind_clause) = spotlight_kind_clause(kind_str) {
+            clauses.push(kind_clause.to_string());
+        }
+    }
+    if clauses.is_empty() {
+        None
+    } else {
+        Some(clauses.join(" && "))
+    }
+}
+
+fn run_spotlight_query(
+    query: &str,
+    scope_path: Option<&str>,
+    kind: Option<&str>,
+    content: bool,
+    limit: usize,
+) -> Result<Vec<SmartFileEntry>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(predicate) = build_spotlight_predicate(query, kind, content) else {
+            return Ok(Vec::new());
+        };
+        let mut cmd = std::process::Command::new("/usr/bin/mdfind");
+        if let Some(scope) = scope_path.filter(|s| !s.trim().is_empty()) {
+            cmd.arg("-onlyin").arg(scope);
+        }
+        cmd.arg(&predicate);
+        let output = cmd
+            .output()
+            .map_err(|error| format!("Failed to execute Spotlight query: {error}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut results = Vec::new();
+        for line in stdout.lines() {
+            if results.len() >= limit {
+                break;
+            }
+            let path_str = line.trim();
+            if path_str.is_empty() {
+                continue;
+            }
+            let file_path = Path::new(path_str);
+            let Ok(meta) = std::fs::metadata(file_path) else {
+                continue;
+            };
+            let name = file_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path_str.to_string());
+            let extension = file_path
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase());
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            results.push(SmartFileEntry {
+                name_lower: name.to_lowercase(),
+                name,
+                path: path_str.to_string(),
+                is_dir: meta.is_dir(),
+                size: meta.len(),
+                modified,
+                extension,
+                is_hidden: file_path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.')),
+                tags: crate::commands::fs::read_file_tags(file_path),
+            });
+        }
+        Ok(results)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (query, scope_path, kind, content, limit);
+        Ok(Vec::new())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SpotlightSmartPayload {
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default = "default_true")]
+    content: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Run a live macOS Spotlight query supporting filename, document content, kind, and scope.
+#[tauri::command]
+pub async fn search_spotlight(
+    query: String,
+    scope_path: Option<String>,
+    kind: Option<String>,
+    content: Option<bool>,
+    limit: Option<usize>,
+) -> Result<Vec<SmartFileEntry>, String> {
+    let limit_val = limit.unwrap_or(200).clamp(1, 2_000);
+    let include_content = content.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        run_spotlight_query(
+            &query,
+            scope_path.as_deref(),
+            kind.as_deref(),
+            include_content,
+            limit_val,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn get_smart_files(
     index: tauri::State<'_, SharedIndex>,
@@ -378,6 +535,22 @@ pub async fn get_smart_files(
     let limit_val = limit.unwrap_or(200);
 
     // Finder 标签智能视图：smart://tag:<TagName>
+    if let Some(raw_payload) = category.strip_prefix("spotlight:") {
+        let parsed: SpotlightSmartPayload = serde_json::from_str(raw_payload)
+            .map_err(|error| format!("Invalid smart folder query: {error}"))?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            run_spotlight_query(
+                &parsed.query,
+                parsed.scope.as_deref(),
+                parsed.kind.as_deref(),
+                parsed.content,
+                limit_val,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+
     if let Some(tag_name) = category.strip_prefix("tag:") {
         let tag_name = tag_name.trim().to_string();
         if tag_name.is_empty() {
@@ -508,5 +681,15 @@ mod tests {
             search_directory_blocking(&root.to_string_lossy(), "findme", 10, 1, &token).is_err()
         );
         fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn build_spotlight_predicate_combines_content_and_kind_filters() {
+        let pred = super::build_spotlight_predicate("bronze", Some("documents"), true)
+            .expect("predicate");
+        assert!(pred.contains("kMDItemTextContent"));
+        assert!(pred.contains("kMDItemDisplayName"));
+        assert!(pred.contains("com.adobe.pdf"));
+        assert!(super::build_spotlight_predicate("   ", None, true).is_none());
     }
 }

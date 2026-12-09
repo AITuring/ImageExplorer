@@ -18,5 +18,13 @@
   "restore_items": "Restore hidden items",
   "remove_item": "Remove {{name}} from sidebar",
   "eject_volume": "Eject {{name}}",
-  "eject_failed": "Could not eject \"{{name}}\": {{error}}"
+  "eject_failed": "Could not eject \"{{name}}\": {{error}}",
+  "connect_server": "Connect to Server (⌘K)",
+  "connect_server_prompt": "Enter server address (e.g. smb://nas.local/share, afp://, nfs://, davs://):",
+  "connect_server_failed": "Could not connect to server: {{error}}",
+  "smart_folders": "Smart Folders",
+  "add_smart_folder": "New Smart Folder",
+  "smart_folder_query_prompt": "Enter Spotlight search query (matches file names and document text):",
+  "smart_folder_name_prompt": "Enter a name for this Smart Folder:",
+  "remove_smart_folder": "Remove Smart Folder {{name}}"
 }

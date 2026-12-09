@@ -15,6 +15,21 @@ export function isPermissionDeniedError(error: unknown) {
   return /operation not permitted|permission denied|os error 1/i.test(String(error));
 }
 
+export async function restoreDirectoryBookmarks(): Promise<string[]> {
+  try {
+    const restored = await invoke<string[]>("restore_directory_bookmarks");
+    for (const dir of restored) {
+      if (dir) {
+        grantedDirectories.add(dir);
+      }
+    }
+    return restored;
+  } catch (error) {
+    console.warn("Failed to restore security-scoped directory bookmarks:", error);
+    return [];
+  }
+}
+
 export async function requestDirectoryAccess(path: string, title: string) {
   const selected = await open({
     directory: true,
@@ -31,6 +46,9 @@ export async function requestDirectoryAccess(path: string, title: string) {
   // selected folder a security-scoped sandbox extension for this process.
   await invoke("get_entries", { path: selected, forceRefresh: false });
   grantedDirectories.add(selected);
+  void invoke("save_directory_bookmark", { path: selected }).catch((error) => {
+    console.warn("Failed to persist directory bookmark:", error);
+  });
   return selected;
 }
 

@@ -19,7 +19,7 @@ import { windowManager } from "@/lib/windowManager";
 import { OperationCenter } from "@/components/OperationCenter";
 import { OperationConflictDialog } from "@/components/OperationConflictDialog";
 import { FileInfoDialog } from "@/components/FileInfoDialog";
-import { ensureDirectoryAccess } from "@/lib/directoryAccess";
+import { ensureDirectoryAccess, restoreDirectoryBookmarks } from "@/lib/directoryAccess";
 import { useLocations } from "@/stores/locations";
 import { useClipboard } from "@/stores/clipboard";
 import { useSplitView } from "@/stores/splitView";
@@ -365,10 +365,11 @@ function App() {
 
     async function init() {
       try {
-        // 并行初始化：获取主目录 + 加载设置
+        // 并行初始化：获取主目录 + 加载设置 + 恢复 macOS 安全作用域书签
         const [homePath, savedLang] = await Promise.all([
           invoke<string>("get_home_dir"),
           settingsManager.getLanguage(),
+          restoreDirectoryBookmarks(),
         ]);
 
         if (savedLang && savedLang !== "system") {

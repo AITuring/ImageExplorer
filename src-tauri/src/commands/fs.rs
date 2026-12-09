@@ -2439,6 +2439,205 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
+fn security_bookmarks_store_path() -> Result<std::path::PathBuf, String> {
+    let base = dirs::data_dir()
+        .ok_or_else(|| "Unable to determine application data directory".to_string())?;
+    let dir = base.join("app.imageexplorer");
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("Failed to create bookmark directory: {error}"))?;
+    Ok(dir.join("security_bookmarks.json"))
+}
+
+fn load_security_bookmarks_map() -> std::collections::BTreeMap<String, String> {
+    let Ok(store_path) = security_bookmarks_store_path() else {
+        return std::collections::BTreeMap::new();
+    };
+    let Ok(raw) = fs::read_to_string(&store_path) else {
+        return std::collections::BTreeMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_security_bookmarks_map(
+    map: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let store_path = security_bookmarks_store_path()?;
+    let payload = serde_json::to_string_pretty(map)
+        .map_err(|error| format!("Failed to serialize bookmarks: {error}"))?;
+    fs::write(&store_path, payload)
+        .map_err(|error| format!("Failed to write bookmarks store: {error}"))
+}
+
+/// Persist a macOS security-scoped bookmark for a user-authorized directory.
+#[tauri::command]
+pub fn save_directory_bookmark(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_create_security_bookmark(
+                path: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> *mut std::os::raw::c_char;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let c_path = std::ffi::CString::new(path.as_str())
+            .map_err(|_| "Directory path contains an interior NUL byte".to_string())?;
+        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let b64_ptr =
+            unsafe { imageexplorer_create_security_bookmark(c_path.as_ptr(), &mut error_ptr) };
+        if b64_ptr.is_null() {
+            let message = if !error_ptr.is_null() {
+                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+                text
+            } else {
+                format!("Failed to create security-scoped bookmark for {path}")
+            };
+            return Err(message);
+        }
+        let b64 = unsafe { std::ffi::CStr::from_ptr(b64_ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { imageexplorer_free_c_string(b64_ptr) };
+
+        let mut map = load_security_bookmarks_map();
+        map.insert(path, b64);
+        save_security_bookmarks_map(&map)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Restore and activate all saved macOS security-scoped directory bookmarks at startup.
+#[tauri::command]
+pub fn restore_directory_bookmarks() -> Result<Vec<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn imageexplorer_resolve_security_bookmark(
+                base64_bookmark: *const std::os::raw::c_char,
+                out_is_stale: *mut std::ffi::c_int,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> *mut std::os::raw::c_char;
+            fn imageexplorer_create_security_bookmark(
+                path: *const std::os::raw::c_char,
+                out_error: *mut *mut std::os::raw::c_char,
+            ) -> *mut std::os::raw::c_char;
+            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
+        }
+        let mut map = load_security_bookmarks_map();
+        if map.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut restored = Vec::new();
+        let mut refreshed = Vec::new();
+        for (saved_path, b64) in &map {
+            let Ok(c_b64) = std::ffi::CString::new(b64.as_str()) else {
+                continue;
+            };
+            let mut is_stale: std::ffi::c_int = 0;
+            let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
+            let resolved_ptr = unsafe {
+                imageexplorer_resolve_security_bookmark(
+                    c_b64.as_ptr(),
+                    &mut is_stale,
+                    &mut error_ptr,
+                )
+            };
+            if !error_ptr.is_null() {
+                unsafe { imageexplorer_free_c_string(error_ptr) };
+            }
+            if resolved_ptr.is_null() {
+                continue;
+            }
+            let resolved_path = unsafe { std::ffi::CStr::from_ptr(resolved_ptr) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { imageexplorer_free_c_string(resolved_ptr) };
+            restored.push(resolved_path.clone());
+
+            if is_stale != 0 {
+                if let Ok(c_resolved) = std::ffi::CString::new(resolved_path.as_str()) {
+                    let mut refresh_err: *mut std::os::raw::c_char = std::ptr::null_mut();
+                    let next_b64 = unsafe {
+                        imageexplorer_create_security_bookmark(
+                            c_resolved.as_ptr(),
+                            &mut refresh_err,
+                        )
+                    };
+                    if !refresh_err.is_null() {
+                        unsafe { imageexplorer_free_c_string(refresh_err) };
+                    }
+                    if !next_b64.is_null() {
+                        let updated = unsafe { std::ffi::CStr::from_ptr(next_b64) }
+                            .to_string_lossy()
+                            .into_owned();
+                        unsafe { imageexplorer_free_c_string(next_b64) };
+                        refreshed.push((saved_path.clone(), updated));
+                    }
+                }
+            }
+        }
+        if !refreshed.is_empty() {
+            for (k, v) in refreshed {
+                map.insert(k, v);
+            }
+            let _ = save_security_bookmarks_map(&map);
+        }
+        Ok(restored)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+fn validate_server_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    const ALLOWED_SCHEMES: &[&str] = &[
+        "smb://", "afp://", "nfs://", "cifs://", "ftp://", "dav://", "davs://", "http://",
+        "https://", "vnc://",
+    ];
+    if !ALLOWED_SCHEMES.iter().any(|scheme| lower.starts_with(scheme)) {
+        return Err(
+            "Unsupported server URL scheme. Use smb://, afp://, nfs://, davs://, or vnc://."
+                .to_string(),
+        );
+    }
+    if trimmed.len() <= 8 || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid server URL".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Trigger macOS native Connect to Server flow for SMB/AFP/NFS/WebDAV/VNC URLs.
+#[tauri::command]
+pub fn connect_to_server(url: String) -> Result<(), String> {
+    let validated = validate_server_url(&url)?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(&validated)
+            .status()
+            .map_err(|error| format!("Failed to invoke macOS server mount: {error}"))?;
+        if !status.success() {
+            return Err(format!("macOS failed to open server URL: {validated}"));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = validated;
+        Err("Connect to Server is only supported on macOS".to_string())
+    }
+}
+
 #[tauri::command]
 pub fn exists(path: String) -> bool {
     path_exists(Path::new(&path))
@@ -4665,5 +4864,13 @@ mod file_entry_tests {
         assert!(!unlocked.is_locked);
 
         fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[test]
+    fn validate_server_url_accepts_network_schemes_and_rejects_unsafe_inputs() {
+        assert!(super::validate_server_url("smb://nas.local/photos").is_ok());
+        assert!(super::validate_server_url("afp://192.168.1.10/share").is_ok());
+        assert!(super::validate_server_url("file:///etc/passwd").is_err());
+        assert!(super::validate_server_url("smb://bad host/share").is_err());
     }
 }

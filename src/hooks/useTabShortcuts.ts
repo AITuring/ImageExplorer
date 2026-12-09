@@ -9,7 +9,9 @@ import { getCurrentKeyboardCommandScope, registerKeyboardCommands } from "@/lib/
 import { useSetting } from "@/hooks/useSetting";
 import { registerAppCommands, runRegisteredCommand, type AppCommand } from "@/lib/commands";
 import { editCommands } from "@/lib/editCommands";
+import { useTranslation } from "react-i18next";
 import { windowManager } from "@/lib/windowManager";
+import { promptAndConnectToServer } from "@/lib/connectServer";
 
 function isModifierPressed(event: KeyboardEvent): boolean {
   return event.metaKey || event.ctrlKey;
@@ -25,6 +27,7 @@ function matchesModifiedKey(event: KeyboardEvent, key: string, shift = false): b
 }
 
 export function useTabShortcuts() {
+  const { t } = useTranslation();
   const { tabs, activeTabId, addTab, closeTab, setActiveTab, activeTab } = useTabs();
   const [legacyTabNumberShortcuts] = useSetting<boolean>("legacy_cmd_number_tabs", false);
   const newWindowCommand = useMemo<AppCommand<void>>(
@@ -38,9 +41,22 @@ export function useTabShortcuts() {
     [activeTab?.path]
   );
 
+  const connectServerCommand = useMemo<AppCommand<void>>(
+    () => ({
+      id: "go.connect-to-server",
+      enabled: () => getCurrentKeyboardCommandScope() === "file-view",
+      run: async () => {
+        await promptAndConnectToServer(t("sidebar.connect_server_prompt"), (error) =>
+          t("sidebar.connect_server_failed", { error })
+        );
+      },
+    }),
+    [t]
+  );
+
   useEffect(() => {
-    return registerAppCommands([newWindowCommand, ...editCommands]);
-  }, [newWindowCommand]);
+    return registerAppCommands([newWindowCommand, connectServerCommand, ...editCommands]);
+  }, [connectServerCommand, newWindowCommand]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -114,6 +130,16 @@ export function useTabShortcuts() {
         },
       },
       {
+        id: "go.connect-to-server",
+        scope: "file-view",
+        matches: (event) => matchesModifiedKey(event, "k"),
+        run: () => {
+          void promptAndConnectToServer(t("sidebar.connect_server_prompt"), (error) =>
+            t("sidebar.connect_server_failed", { error })
+          );
+        },
+      },
+      {
         id: "tabs.switch-by-number",
         scope: "file-view",
         matches: (event) =>
@@ -126,5 +152,5 @@ export function useTabShortcuts() {
         },
       },
     ]);
-  }, [tabs, activeTabId, activeTab, addTab, closeTab, setActiveTab, legacyTabNumberShortcuts]);
+  }, [tabs, activeTabId, activeTab, addTab, closeTab, setActiveTab, legacyTabNumberShortcuts, t]);
 }

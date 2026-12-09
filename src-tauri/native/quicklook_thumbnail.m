@@ -2315,3 +2315,79 @@ void imageexplorer_disable_auto_window_tabbing(void) {
         }
     }
 }
+
+// Create a base64-encoded macOS security-scoped bookmark for a directory path.
+char *imageexplorer_create_security_bookmark(const char *path, char **outError) {
+    if (outError != NULL) {
+        *outError = NULL;
+    }
+    if (path == NULL) {
+        return NULL;
+    }
+    @autoreleasepool {
+        NSString *dirPath = [NSString stringWithUTF8String:path];
+        if (dirPath == nil) {
+            return NULL;
+        }
+        NSURL *url = [NSURL fileURLWithPath:dirPath];
+        NSError *error = nil;
+        NSData *bookmarkData = [url
+            bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope
+             includingResourceValuesForKeys:nil
+                              relativeToURL:nil
+                                      error:&error];
+        if (bookmarkData == nil) {
+            if (outError != NULL && error != nil) {
+                *outError = imageexplorer_copy_utf8(error.localizedDescription);
+            }
+            return NULL;
+        }
+        NSString *b64 = [bookmarkData base64EncodedStringWithOptions:0];
+        return b64 ? imageexplorer_copy_utf8(b64) : NULL;
+    }
+}
+
+// Resolve a base64-encoded security-scoped bookmark and start accessing it for this process.
+char *imageexplorer_resolve_security_bookmark(
+    const char *base64Bookmark,
+    int *outIsStale,
+    char **outError
+) {
+    if (outIsStale != NULL) {
+        *outIsStale = 0;
+    }
+    if (outError != NULL) {
+        *outError = NULL;
+    }
+    if (base64Bookmark == NULL) {
+        return NULL;
+    }
+    @autoreleasepool {
+        NSString *b64 = [NSString stringWithUTF8String:base64Bookmark];
+        if (b64 == nil) {
+            return NULL;
+        }
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+        if (data == nil || data.length == 0) {
+            return NULL;
+        }
+        BOOL isStale = NO;
+        NSError *error = nil;
+        NSURL *url = [NSURL URLByResolvingBookmarkData:data
+                                               options:NSURLBookmarkResolutionWithSecurityScope
+                                         relativeToURL:nil
+                                   bookmarkDataIsStale:&isStale
+                                                 error:&error];
+        if (outIsStale != NULL) {
+            *outIsStale = isStale ? 1 : 0;
+        }
+        if (url == nil || url.path.length == 0) {
+            if (outError != NULL && error != nil) {
+                *outError = imageexplorer_copy_utf8(error.localizedDescription);
+            }
+            return NULL;
+        }
+        [url startAccessingSecurityScopedResource];
+        return imageexplorer_copy_utf8(url.path);
+    }
+}
