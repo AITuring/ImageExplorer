@@ -1095,6 +1095,7 @@ mod raw_editor_tests {
             path: path.to_string(),
             icon_path: None,
             icon_base64: None,
+            is_terminal: false,
         }
     }
 
