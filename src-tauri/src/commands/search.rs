@@ -685,8 +685,8 @@ mod tests {
 
     #[test]
     fn build_spotlight_predicate_combines_content_and_kind_filters() {
-        let pred = super::build_spotlight_predicate("bronze", Some("documents"), true)
-            .expect("predicate");
+        let pred =
+            super::build_spotlight_predicate("bronze", Some("documents"), true).expect("predicate");
         assert!(pred.contains("kMDItemTextContent"));
         assert!(pred.contains("kMDItemDisplayName"));
         assert!(pred.contains("com.adobe.pdf"));

@@ -2604,7 +2604,10 @@ fn validate_server_url(raw: &str) -> Result<String, String> {
         "smb://", "afp://", "nfs://", "cifs://", "ftp://", "dav://", "davs://", "http://",
         "https://", "vnc://",
     ];
-    if !ALLOWED_SCHEMES.iter().any(|scheme| lower.starts_with(scheme)) {
+    if !ALLOWED_SCHEMES
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
         return Err(
             "Unsupported server URL scheme. Use smb://, afp://, nfs://, davs://, or vnc://."
                 .to_string(),
