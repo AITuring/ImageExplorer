@@ -2487,6 +2487,13 @@ pub fn share_files(paths: Vec<String>) -> Result<(), String> {
 /// Trigger macOS NSFileManager to download an evicted iCloud Drive placeholder item.
 #[tauri::command]
 pub fn download_icloud_item(path: String) -> Result<(), String> {
+    let file_name = Path::new(&path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if !is_icloud_placeholder_name(file_name) && !Path::new(&path).exists() {
+        return Err("Item does not exist".to_string());
+    }
     #[cfg(target_os = "macos")]
     {
         extern "C" {
