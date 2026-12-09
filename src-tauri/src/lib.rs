@@ -32,11 +32,11 @@ use commands::drag::{get_native_drag_file_paths, start_native_file_drag};
 use commands::fs::{
     batch_rename, calculate_directory_size, cancel_directory_size, check_full_disk_access,
     copy_file, create_alias, create_directory, create_file, delete_permanently, delete_to_trash,
-    eject_volume, exists,
-    get_disk_space, get_entries, get_file_entry, get_home_dir, get_mounted_volumes, get_parent_dir,
-    move_file, open_file, open_in_terminal, open_url, read_camera_af_metadata, read_image_base64,
-    read_image_dimensions, read_image_metadata, read_text_file, rename, resolve_original_path,
-    set_file_locked, set_file_tags, toggle_file_tag, DirectorySizeState,
+    eject_volume, exists, get_disk_space, get_entries, get_file_entry, get_home_dir,
+    get_mounted_volumes, get_parent_dir, move_file, open_file, open_in_terminal, open_url,
+    read_camera_af_metadata, read_image_base64, read_image_dimensions, read_image_metadata,
+    read_text_file, rename, resolve_original_path, set_file_locked, set_file_tags, toggle_file_tag,
+    DirectorySizeState,
 };
 use commands::search::{
     cancel_directory_search, get_smart_files, search_directory, search_files, DirectorySearchState,

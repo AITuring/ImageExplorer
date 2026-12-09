@@ -2465,7 +2465,10 @@ fn unique_alias_path(source: &Path) -> Result<PathBuf, String> {
 
 fn create_alias_blocking(source_path: &Path) -> Result<String, String> {
     if !path_exists(source_path) {
-        return Err(format!("Source path does not exist: {}", source_path.display()));
+        return Err(format!(
+            "Source path does not exist: {}",
+            source_path.display()
+        ));
     }
     let dest_path = unique_alias_path(source_path)?;
 
@@ -2485,9 +2488,8 @@ fn create_alias_blocking(source_path: &Path) -> Result<String, String> {
         let c_dst = std::ffi::CString::new(dest_path.to_string_lossy().as_ref())
             .map_err(|_| "Destination path contains an interior NUL byte".to_string())?;
         let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
-        let ok = unsafe {
-            imageexplorer_create_alias(c_src.as_ptr(), c_dst.as_ptr(), &mut error_ptr)
-        };
+        let ok =
+            unsafe { imageexplorer_create_alias(c_src.as_ptr(), c_dst.as_ptr(), &mut error_ptr) };
         if ok == 0 {
             let message = if !error_ptr.is_null() {
                 let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
