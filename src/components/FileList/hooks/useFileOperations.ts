@@ -159,6 +159,72 @@ export function useFileOperations({
     [t]
   );
 
+  const handleDeleteImmediately = useCallback(
+    async (entries: FileEntry[]) => {
+      if (entries.length === 0) return;
+      const promptMessage =
+        entries.length === 1
+          ? t("file_list.confirm_delete_immediately_single", { name: entries[0].name })
+          : t("file_list.confirm_delete_immediately_multi", { count: entries.length });
+      if (!window.confirm(promptMessage)) {
+        return;
+      }
+      try {
+        await invoke<string[]>("delete_permanently", {
+          paths: entries.map((entry) => entry.path),
+        });
+        invalidateCache(currentPath);
+        await onRefresh(true);
+      } catch (error) {
+        console.error("Failed to permanently delete items:", error);
+        alert(t("file_list.error_delete", { error: String(error) }));
+      }
+    },
+    [currentPath, onRefresh, t]
+  );
+
+  const handleNewFolderWithSelection = useCallback(
+    async (entries: FileEntry[]) => {
+      if (entries.length === 0) return;
+      try {
+        const defaultName = t("file_list.new_folder_with_items");
+        const newFolderPath = await invoke<string>("create_directory_with_history", {
+          path: `${currentPath}/${defaultName}`,
+        });
+        await enqueueFileOperation({
+          kind: "move",
+          paths: entries.map((entry) => entry.path),
+          destDir: newFolderPath,
+        });
+        invalidateCache(currentPath);
+        await onRefresh(true);
+        const createdName = newFolderPath.split("/").pop() || defaultName;
+        onStartRename(newFolderPath, createdName);
+      } catch (error) {
+        console.error("Failed to create folder with selection:", error);
+        alert(t("file_list.error_operation", { error: String(error) }));
+      }
+    },
+    [currentPath, onRefresh, onStartRename, t]
+  );
+
+  const handleMakeAlias = useCallback(
+    async (entries: FileEntry[]) => {
+      if (entries.length === 0) return;
+      try {
+        for (const entry of entries) {
+          await invoke<string>("create_alias", { path: entry.path });
+        }
+        invalidateCache(currentPath);
+        await onRefresh(true);
+      } catch (error) {
+        console.error("Failed to create alias:", error);
+        alert(t("file_list.error_operation", { error: String(error) }));
+      }
+    },
+    [currentPath, onRefresh, t]
+  );
+
   const handleCompress = useCallback(
     async (entries: FileEntry[]) => {
       try {
@@ -340,6 +406,9 @@ export function useFileOperations({
     handlePasteAsMove,
     handleDuplicate,
     handleDelete,
+    handleDeleteImmediately,
+    handleNewFolderWithSelection,
+    handleMakeAlias,
     handleCompress,
     handleExtract,
     handleGetInfo,

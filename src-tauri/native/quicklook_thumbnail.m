@@ -915,6 +915,44 @@ char *imageexplorer_resolve_alias(const char *path, int *outIsAlias) {
     }
 }
 
+// Create a native macOS Finder alias file pointing to sourcePath at destPath.
+// Returns 1 on success, 0 on failure (populating *outError if provided).
+int imageexplorer_create_alias(const char *sourcePath, const char *destPath, char **outError) {
+    if (outError != NULL) {
+        *outError = NULL;
+    }
+    if (sourcePath == NULL || destPath == NULL) {
+        return 0;
+    }
+
+    @autoreleasepool {
+        NSString *src = [NSString stringWithUTF8String:sourcePath];
+        NSString *dst = [NSString stringWithUTF8String:destPath];
+        if (src == nil || dst == nil) {
+            return 0;
+        }
+        NSURL *sourceURL = [NSURL fileURLWithPath:src];
+        NSURL *destURL = [NSURL fileURLWithPath:dst];
+        NSError *error = nil;
+        NSData *bookmarkData = [sourceURL
+            bookmarkDataWithOptions:NSURLBookmarkCreationSuitableForBookmarkFile
+             includingResourceValuesForKeys:nil
+                              relativeToURL:nil
+                                      error:&error];
+        if (bookmarkData == nil) {
+            if (outError != NULL && error != nil) {
+                *outError = imageexplorer_copy_utf8(error.localizedDescription);
+            }
+            return 0;
+        }
+        BOOL ok = [NSURL writeBookmarkData:bookmarkData toURL:destURL options:0 error:&error];
+        if (!ok && outError != NULL && error != nil) {
+            *outError = imageexplorer_copy_utf8(error.localizedDescription);
+        }
+        return ok ? 1 : 0;
+    }
+}
+
 static BOOL imageexplorer_landmark_centroid(
     VNFaceLandmarkRegion2D *region,
     CGRect faceBox,

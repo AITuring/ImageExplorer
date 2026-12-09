@@ -175,9 +175,12 @@ export interface FileCommandActions {
   duplicate: AppCommand<FileEntry[] | undefined>;
   getInfo: AppCommand<FileEntry | undefined>;
   delete: AppCommand<FileEntry[] | undefined>;
+  deleteImmediately: AppCommand<FileEntry[] | undefined>;
   rename: AppCommand<FileEntry | undefined>;
   newFile: AppCommand<void>;
   newFolder: AppCommand<void>;
+  newFolderWithSelection: AppCommand<FileEntry[] | undefined>;
+  makeAlias: AppCommand<FileEntry[] | undefined>;
   selectAll: AppCommand<void>;
   clearSelection: AppCommand<void>;
 }
@@ -209,6 +212,9 @@ export interface FileActions {
   onDuplicate?: (entries: FileEntry[]) => void;
   onCopyPath: (entry: FileEntry) => void;
   onDelete: (entries: FileEntry[]) => void;
+  onDeleteImmediately?: (entries: FileEntry[]) => void;
+  onNewFolderWithSelection?: (entries: FileEntry[]) => void;
+  onMakeAlias?: (entries: FileEntry[]) => void;
   onCompress?: (entries: FileEntry[]) => void;
   onExtract?: (entry: FileEntry) => void;
   onGetInfo?: (entry: FileEntry | FileEntry[]) => void;

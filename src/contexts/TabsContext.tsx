@@ -8,6 +8,8 @@ import { tabsReducer } from "@/stores/tabsReducer";
 import { TabsContext } from "@/contexts/tabsContextDef";
 import { windowManager } from "@/lib/windowManager";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { serializeTabSession, TAB_SESSION_STORAGE_KEY } from "@/lib/tabSession";
+import { useViewMode } from "@/stores/viewMode";
 
 /**
  * 初始状态（空状态，需要通过 INIT_TABS 初始化）
@@ -38,6 +40,26 @@ export function TabsProvider({ children }: TabsProviderProps) {
       wasInitialized.current = true;
     }
   }, [state.tabs.length]);
+
+  // 主窗口持久化 Tab 会话，退出重开后恢复
+  useEffect(() => {
+    if (!wasInitialized.current || state.tabs.length === 0) return;
+    if (windowManager.getWindowId() !== "main") return;
+    const serialized = serializeTabSession(state.tabs, state.activeTabId);
+    if (!serialized) return;
+    try {
+      window.localStorage.setItem(TAB_SESSION_STORAGE_KEY, JSON.stringify(serialized));
+    } catch {
+      // Ignore storage quota or sandbox restrictions
+    }
+  }, [state.tabs, state.activeTabId]);
+
+  // 切换目录或切换 Tab 时应用每目录视图偏好
+  useEffect(() => {
+    if (activeTab?.path) {
+      useViewMode.getState().syncFolderViewMode(activeTab.path);
+    }
+  }, [activeTab?.path]);
 
   // 注意：Tab 传输监听已移至 App.tsx 统一管理，避免重复注册
 

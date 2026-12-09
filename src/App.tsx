@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { useTabs } from "@/hooks/useTabs";
 import { useTabShortcuts } from "@/hooks/useTabShortcuts";
 import { windowManager } from "@/lib/windowManager";
+import { parseTabSession, TAB_SESSION_STORAGE_KEY } from "@/lib/tabSession";
 import { OperationCenter } from "@/components/OperationCenter";
 import { OperationConflictDialog } from "@/components/OperationConflictDialog";
 import { FileInfoDialog } from "@/components/FileInfoDialog";
@@ -108,7 +109,7 @@ function App() {
     }
   }, [language, i18n]);
 
-  const { activeTab, tabs, initTabs, navigate, addTransferredTab, setHomePath, closeTab } =
+  const { activeTab, tabs, initTabs, restoreTabs, navigate, addTransferredTab, setHomePath, closeTab } =
     useTabs();
   const hydrateLocations = useLocations((state) => state.hydrate);
   const addRecentLocation = useLocations((state) => state.addRecentLocation);
@@ -390,6 +391,35 @@ function App() {
           addTransferredTab(initialTab);
           // 设置正确的 homePath
           setHomePath(homePath);
+        } else if (!initialPath && windowManager.getWindowId() === "main") {
+          // 尝试恢复主窗口上次会话中仍存在的标签页
+          const savedSession = parseTabSession(
+            window.localStorage.getItem(TAB_SESSION_STORAGE_KEY)
+          );
+          let restoredPaths: string[] = [];
+          let restoredActiveIndex = 0;
+          if (savedSession) {
+            const checks = await Promise.all(
+              savedSession.paths.map(async (tabPath) => {
+                if (tabPath.startsWith("smart://")) return true;
+                try {
+                  return await invoke<boolean>("exists", { path: tabPath });
+                } catch {
+                  return false;
+                }
+              })
+            );
+            const activePath = savedSession.paths[savedSession.activeIndex];
+            restoredPaths = savedSession.paths.filter((_, idx) => checks[idx]);
+            const idx = restoredPaths.indexOf(activePath);
+            restoredActiveIndex = idx >= 0 ? idx : 0;
+          }
+          if (restoredPaths.length > 0) {
+            restoreTabs(restoredPaths, restoredActiveIndex, homePath);
+          } else {
+            initTabs(homePath);
+            setHomePath(homePath);
+          }
         } else {
           // 正常初始化
           console.log("[App] Normal init with path:", initialPath || homePath);

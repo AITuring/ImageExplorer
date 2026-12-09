@@ -1,9 +1,12 @@
 # 菜单文本
 menu:
   file: 文件
-  new_window: 新建 HyperExplorer 窗口
+  new_window: 新建 ImageExplorer 窗口
   new_file: 新建文件
   new_folder: 新建文件夹
+  new_folder_with_selection: 用所选项目新建文件夹
+  make_alias: 制作替身
+  delete_immediately: 立即删除...
   close_window: 关闭窗口
   edit: 编辑
   undo: 撤销
@@ -12,6 +15,21 @@ menu:
   copy: 拷贝
   paste: 粘贴
   select_all: 全选
+  view: 显示
+  view_icon: 为图标
+  view_list: 为列表
+  view_column: 为分栏
+  view_gallery: 为画廊
+  toggle_split: 切换双栏分屏
+  toggle_hidden: 显示/隐藏隐藏文件
+  go: 前往
+  enclosing_folder: 上一级文件夹
+  go_to_folder: 前往文件夹...
+  home: 个人
+  desktop: 桌面
+  documents: 文稿
+  downloads: 下载
+  applications: 应用程序
   window: 窗口
   minimize: 最小化
   zoom: 缩放

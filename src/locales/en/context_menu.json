@@ -50,5 +50,8 @@
   "people_cluster_mode_selected": "Group by People ({{count}})...",
   "exif_sync_mode": "Repair / Sync EXIF & GPS...",
   "exif_sync_mode_selected": "Repair / Sync EXIF & GPS ({{count}})...",
-  "batch_rename": "Batch Rename..."
+  "batch_rename": "Batch Rename...",
+  "new_folder_with_selection": "New Folder with Selection ({{count}} Items)",
+  "make_alias": "Make Alias",
+  "delete_immediately": "Delete Immediately..."
 }

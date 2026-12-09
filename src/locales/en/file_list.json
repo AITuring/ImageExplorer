@@ -138,5 +138,8 @@
     "longitude": "Longitude",
     "map_notice": "Loading the map shares this photo location with OpenStreetMap.",
     "load_map": "Show map"
-  }
+  },
+  "new_folder_with_items": "New Folder With Items",
+  "confirm_delete_immediately_single": "Are you sure you want to permanently delete \"{{name}}\"? This cannot be undone.",
+  "confirm_delete_immediately_multi": "Are you sure you want to permanently delete {{count}} items? This cannot be undone."
 }

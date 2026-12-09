@@ -1,15 +1,20 @@
 /**
  * useTabShortcuts Hook
- * 单一职责：处理 Tab 相关键盘快捷键
+ * 单一职责：处理 Tab 相关键盘快捷键及全局原生菜单命令
  */
 import { useEffect, useMemo } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTabs } from "./useTabs";
 import { getCurrentKeyboardCommandScope, registerKeyboardCommands } from "@/lib/keyboardShortcuts";
 import { useSetting } from "@/hooks/useSetting";
 import { registerAppCommands, runRegisteredCommand, type AppCommand } from "@/lib/commands";
 import { editCommands } from "@/lib/editCommands";
+import { viewModeCommands } from "@/lib/viewModeCommands";
+import { useSplitView } from "@/stores/splitView";
+import { settingsManager } from "@/lib/store";
 import { windowManager } from "@/lib/windowManager";
+import { SMART_FOLDER_PREFIX } from "@/constants/config";
 
 function isModifierPressed(event: KeyboardEvent): boolean {
   return event.metaKey || event.ctrlKey;
@@ -24,23 +29,116 @@ function matchesModifiedKey(event: KeyboardEvent, key: string, shift = false): b
   );
 }
 
+const FILE_VIEW_ONLY_MENU_COMMANDS = new Set([
+  "file.new-file",
+  "file.new-folder",
+  "file.new-folder-with-selection",
+  "file.make-alias",
+  "file.delete-immediately",
+]);
+
 export function useTabShortcuts() {
-  const { tabs, activeTabId, addTab, closeTab, setActiveTab, activeTab } = useTabs();
+  const { tabs, activeTabId, addTab, closeTab, setActiveTab, activeTab, navigate, homePath } =
+    useTabs();
   const [legacyTabNumberShortcuts] = useSetting<boolean>("legacy_cmd_number_tabs", false);
-  const newWindowCommand = useMemo<AppCommand<void>>(
-    () => ({
-      id: "window.new",
-      enabled: () => getCurrentKeyboardCommandScope() === "file-view",
-      run: async () => {
-        await windowManager.createWindow({ path: activeTab?.path });
+  const [showHiddenFiles] = useSetting<boolean>("show_hidden_files", false);
+
+  const globalMenuCommands = useMemo<AppCommand<void>[]>(() => {
+    const activePath = activeTab?.path || homePath || "/";
+    const normalizedHome = (homePath || "/").replace(/\/+$/, "");
+
+    const navigateIfExists = async (targetPath: string) => {
+      try {
+        const exists = await invoke<boolean>("exists", { path: targetPath });
+        if (exists) {
+          navigate(targetPath);
+        }
+      } catch (error) {
+        console.error("Failed to navigate to folder:", targetPath, error);
+      }
+    };
+
+    return [
+      {
+        id: "window.new",
+        enabled: () => getCurrentKeyboardCommandScope() === "file-view",
+        run: async () => {
+          await windowManager.createWindow({ path: activeTab?.path });
+        },
       },
-    }),
-    [activeTab?.path]
-  );
+      viewModeCommands.icon,
+      viewModeCommands.list,
+      viewModeCommands.column,
+      viewModeCommands.gallery,
+      {
+        id: "view.toggle-split",
+        shortcut: "⌘\\",
+        enabled: () => true,
+        run: () => {
+          useSplitView.getState().toggleSplitView(activePath);
+        },
+      },
+      {
+        id: "view.toggle-hidden",
+        shortcut: "⇧⌘.",
+        enabled: () => true,
+        run: () => {
+          void settingsManager.set("show_hidden_files", !showHiddenFiles);
+        },
+      },
+      {
+        id: "go.enclosing-folder",
+        shortcut: "⌘↑",
+        enabled: () =>
+          Boolean(activePath) && activePath !== "/" && !activePath.startsWith(SMART_FOLDER_PREFIX),
+        run: async () => {
+          if (activePath === "/" || activePath.startsWith(SMART_FOLDER_PREFIX)) return;
+          try {
+            const parent = await invoke<string | null>("get_parent_dir", { path: activePath });
+            if (parent) navigate(parent);
+          } catch (error) {
+            console.error("Failed to open enclosing folder:", error);
+          }
+        },
+      },
+      {
+        id: "go.home",
+        shortcut: "⇧⌘H",
+        enabled: () => Boolean(normalizedHome),
+        run: () => {
+          if (normalizedHome) navigate(normalizedHome);
+        },
+      },
+      {
+        id: "go.desktop",
+        shortcut: "⇧⌘D",
+        enabled: () => Boolean(normalizedHome),
+        run: () => navigateIfExists(`${normalizedHome}/Desktop`),
+      },
+      {
+        id: "go.documents",
+        shortcut: "⇧⌘O",
+        enabled: () => Boolean(normalizedHome),
+        run: () => navigateIfExists(`${normalizedHome}/Documents`),
+      },
+      {
+        id: "go.downloads",
+        shortcut: "⇧⌘L",
+        enabled: () => Boolean(normalizedHome),
+        run: () => navigateIfExists(`${normalizedHome}/Downloads`),
+      },
+      {
+        id: "go.applications",
+        shortcut: "⇧⌘A",
+        enabled: () => true,
+        run: () => navigateIfExists("/Applications"),
+      },
+    ];
+  }, [activeTab?.path, homePath, navigate, showHiddenFiles]);
 
   useEffect(() => {
-    return registerAppCommands([newWindowCommand, ...editCommands]);
-  }, [newWindowCommand]);
+    return registerAppCommands([...globalMenuCommands, ...editCommands]);
+  }, [globalMenuCommands]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -48,7 +146,7 @@ export function useTabShortcuts() {
 
     void listen<string>("app-command", ({ payload }) => {
       if (
-        (payload === "file.new-file" || payload === "file.new-folder") &&
+        FILE_VIEW_ONLY_MENU_COMMANDS.has(payload) &&
         getCurrentKeyboardCommandScope() !== "file-view"
       ) {
         return;

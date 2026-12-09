@@ -17,6 +17,18 @@ export function tabsReducer(state: TabsState, action: TabAction): TabsState {
       };
     }
 
+    case "RESTORE_TABS": {
+      const { paths, activeIndex, homePath } = action.payload;
+      const safePaths = paths.length > 0 ? paths : [homePath];
+      const restoredTabs = safePaths.map((path) => createTab({ path }));
+      const safeIndex = Math.max(0, Math.min(activeIndex, restoredTabs.length - 1));
+      return {
+        tabs: restoredTabs,
+        activeTabId: restoredTabs[safeIndex].id,
+        homePath,
+      };
+    }
+
     case "ADD_TAB": {
       const { path, title, index } = action.payload;
       const newTab = createTab({ path, title });

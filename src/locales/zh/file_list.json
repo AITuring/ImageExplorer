@@ -138,5 +138,8 @@
     "longitude": "经度",
     "map_notice": "加载地图会将此拍摄位置发送给 OpenStreetMap。",
     "load_map": "显示地图"
-  }
+  },
+  "new_folder_with_items": "新建文件夹（含项目）",
+  "confirm_delete_immediately_single": "确定要立即永久删除“{{name}}”吗？此操作不可撤销。",
+  "confirm_delete_immediately_multi": "确定要立即永久删除选中的 {{count}} 个项目吗？此操作不可撤销。"
 }
