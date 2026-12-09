@@ -1101,9 +1101,17 @@ mod raw_editor_tests {
     #[test]
     fn resolve_raw_editor_app_prioritizes_raw_editor_and_known_suites() {
         let apps = vec![
-            fake_app("Preview", "com.apple.Preview", "/System/Applications/Preview.app"),
+            fake_app(
+                "Preview",
+                "com.apple.Preview",
+                "/System/Applications/Preview.app",
+            ),
             fake_app("darktable", "org.darktable", "/Applications/darktable.app"),
-            fake_app("RAW Editor", "com.aituring.raw-editor", "/Applications/RAW Editor.app"),
+            fake_app(
+                "RAW Editor",
+                "com.aituring.raw-editor",
+                "/Applications/RAW Editor.app",
+            ),
         ];
         assert_eq!(
             resolve_raw_editor_app(None, &apps).as_deref(),
