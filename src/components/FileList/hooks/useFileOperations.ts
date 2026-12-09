@@ -1,3 +1,4 @@
+import { toast } from "@/stores/toast";
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -10,7 +11,6 @@ import { openWithService } from "@/lib/openWith";
 import { isTerminalOperationStatus } from "@/hooks/useOperationCenter";
 import { invalidateCache } from "@/lib/entriesCache";
 import {
-import { toast } from "@/stores/toast";
   enqueueCompressOperation,
   enqueueDuplicateOperation,
   enqueueExtractOperation,

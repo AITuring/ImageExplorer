@@ -1,3 +1,4 @@
+import { toast } from "@/stores/toast";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -40,7 +41,6 @@ import { viewModeCommands } from "@/lib/viewModeCommands";
 import { getFinderTagColor, matchFinderTagPreset } from "@/lib/finderTags";
 import { filterSearchResultsByKind, type SearchKindFilter } from "@/lib/searchFilter";
 import {
-import { toast } from "@/stores/toast";
   enqueueCompressOperation,
   enqueueExtractOperation,
   enqueueFileOperation,
