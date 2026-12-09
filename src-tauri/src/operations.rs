@@ -977,7 +977,6 @@ pub fn conflicts(paths: Vec<String>, destination: String) -> Vec<OperationConfli
         .collect()
 }
 
-
 fn merge_directory_into(source: &Path, destination: &Path, move_items: bool) -> Result<(), String> {
     if !destination.exists() {
         fs::create_dir_all(destination).map_err(|error| {
@@ -1029,7 +1028,10 @@ fn merge_directory_into(source: &Path, destination: &Path, move_items: bool) -> 
                 }
                 if move_items {
                     fs::remove_file(&src_child).map_err(|error| {
-                        format!("Failed to remove merged source {}: {error}", src_child.display())
+                        format!(
+                            "Failed to remove merged source {}: {error}",
+                            src_child.display()
+                        )
                     })?;
                 }
             } else if move_items {
@@ -1038,7 +1040,10 @@ fn merge_directory_into(source: &Path, destination: &Path, move_items: bool) -> 
                         format!("Failed to copy {}: {error}", src_child.display())
                     })?;
                     fs::remove_file(&src_child).map_err(|error| {
-                        format!("Failed to remove merged source {}: {error}", src_child.display())
+                        format!(
+                            "Failed to remove merged source {}: {error}",
+                            src_child.display()
+                        )
                     })?;
                 }
             } else {
@@ -1674,7 +1679,8 @@ impl OperationManager {
                             crate::cache::invalidate_dir_cache(dest);
                             let _ = self.mark_item_resolved(&id, item_index);
                             self.update(app, &id, |snapshot| {
-                                snapshot.completed_items = snapshot.completed_items.saturating_add(1);
+                                snapshot.completed_items =
+                                    snapshot.completed_items.saturating_add(1);
                             });
                             continue;
                         }
@@ -3778,7 +3784,13 @@ impl OperationManager {
         };
 
         if let Some(req) = request {
-            return self.start(app, req.kind, req.paths, req.destination, Some(req.conflict_policy));
+            return self.start(
+                app,
+                req.kind,
+                req.paths,
+                req.destination,
+                Some(req.conflict_policy),
+            );
         }
 
         match kind {

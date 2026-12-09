@@ -52,9 +52,8 @@ use operations::{
     cancel_file_operation, clear_file_operation, create_directory_with_history,
     create_file_with_history, get_file_operation_conflicts, get_file_operations,
     redo_file_operation, rename_with_history, retry_file_operation, start_compress_operation,
-    start_copy_operation,
-    start_delete_operation, start_extract_operation, start_move_operation, undo_file_operation,
-    OperationManager,
+    start_copy_operation, start_delete_operation, start_extract_operation, start_move_operation,
+    undo_file_operation, OperationManager,
 };
 use serde::Serialize;
 use std::process::Child;
