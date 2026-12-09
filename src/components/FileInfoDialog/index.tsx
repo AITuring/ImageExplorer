@@ -79,8 +79,8 @@ export function FileInfoDialog() {
       .then((freshEntry) => {
         if (!cancelled) {
           setLoadedEntry(freshEntry);
-          if (typeof freshEntry.unix_mode === "number") {
-            setPermMode(freshEntry.unix_mode & 0o777);
+          if (typeof freshEntry.mode === "number") {
+            setPermMode(freshEntry.mode & 0o777);
           }
         }
       })
@@ -88,8 +88,8 @@ export function FileInfoDialog() {
         // Search results can refer to an item that disappeared. The original
         // lightweight entry remains useful and keeps the dialog readable.
       });
-    if (entry.unix_mode !== undefined && entry.unix_mode !== null) {
-      setPermMode(entry.unix_mode & 0o777);
+    if (entry.mode !== undefined && entry.mode !== null) {
+      setPermMode(entry.mode & 0o777);
     }
     setCommentSaved(false);
     invoke<string>("get_file_comment", { path: entry.path })
@@ -326,25 +326,25 @@ export function FileInfoDialog() {
 
   const setRolePermission = useCallback(
     (shift: number, level: "rw" | "ro" | "none") => {
-      const base = permMode ?? (details?.unix_mode ? details.unix_mode & 0o777 : 0o644);
+      const base = permMode ?? (details?.mode ? details.mode & 0o777 : 0o644);
       const execBit = (base >> shift) & 1;
       const rwBits = level === "rw" ? 6 : level === "ro" ? 4 : 0;
       const nextBits = level === "none" ? 0 : rwBits | (details?.is_dir ? 1 : execBit);
       const cleared = base & ~(0o7 << shift);
       setPermMode(cleared | (nextBits << shift));
     },
-    [details?.is_dir, details?.unix_mode, permMode]
+    [details?.is_dir, details?.mode, permMode]
   );
 
   const getRolePermission = useCallback(
     (shift: number): "rw" | "ro" | "none" => {
-      const base = permMode ?? (details?.unix_mode ? details.unix_mode & 0o777 : 0o644);
+      const base = permMode ?? (details?.mode ? details.mode & 0o777 : 0o644);
       const bits = (base >> shift) & 0o7;
       if ((bits & 6) === 6) return "rw";
       if ((bits & 4) === 4) return "ro";
       return "none";
     },
-    [details?.unix_mode, permMode]
+    [details?.mode, permMode]
   );
 
   const handleApplyPermissions = useCallback(async () => {
@@ -355,7 +355,7 @@ export function FileInfoDialog() {
         path: details.path,
         mode: permMode,
       });
-      setLoadedEntry({ ...details, unix_mode: applied });
+      setLoadedEntry({ ...details, mode: applied });
       setPermMode(applied);
     } catch (error) {
       alert(t("file_info.permissions_failed", { error: String(error) }));

@@ -276,6 +276,7 @@ export function OperationCenter() {
             onClear={clearOperation}
             onRetry={retryOperation}
             onUndo={undoOperation}
+            onRedo={redoOperation}
           />
         ))}
       </div>
