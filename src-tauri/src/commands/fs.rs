@@ -2439,7 +2439,6 @@ pub(crate) fn delete_to_trash_with_location(path: String) -> Result<Option<Strin
     }
 }
 
-
 pub(crate) fn is_icloud_placeholder_name(name: &str) -> bool {
     name.starts_with('.') && name.ends_with(".icloud") && name.len() > 8
 }
