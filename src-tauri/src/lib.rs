@@ -25,7 +25,7 @@ use commands::apps::get_arw_embedded_jpeg;
 use commands::apps::{
     close_native_quick_look, get_app_icon, get_file_thumbnail, get_file_type_icon,
     get_installed_apps, get_recommended_apps, get_sf_symbol, get_terminal_apps,
-    open_in_terminal_with, open_native_quick_look, open_with,
+    open_in_raw_editor, open_in_terminal_with, open_native_quick_look, open_with,
 };
 use commands::clipboard::{consume_cut_file_clipboard, read_file_clipboard, write_file_clipboard};
 use commands::drag::{get_native_drag_file_paths, start_native_file_drag};
@@ -1566,6 +1566,7 @@ pub fn run() {
             get_arw_embedded_jpeg,
             get_file_type_icon,
             open_with,
+            open_in_raw_editor,
             open_in_terminal_with,
             open_native_quick_look,
             close_native_quick_look,

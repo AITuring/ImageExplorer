@@ -1019,3 +1019,100 @@ pub fn open_in_terminal_with(path: String, terminal_bundle_id: String) -> Result
 
     Ok(())
 }
+
+fn resolve_raw_editor_app(
+    preferred_app: Option<&str>,
+    installed: &[InstalledApp],
+) -> Option<String> {
+    if let Some(custom) = preferred_app.map(str::trim).filter(|v| !v.is_empty()) {
+        if Path::new(custom).exists() {
+            return Some(custom.to_string());
+        }
+    }
+    const CANDIDATE_TOKENS: &[&str] = &[
+        "raw-editor",
+        "raw editor",
+        "com.aituring.raw-editor",
+        "capture one",
+        "lightroom",
+        "darktable",
+        "rawtherapee",
+        "dxo photolab",
+        "luminar",
+        "affinity photo",
+        "pixelmator",
+    ];
+    for token in CANDIDATE_TOKENS {
+        if let Some(app) = installed.iter().find(|app| {
+            app.name.to_ascii_lowercase().contains(token)
+                || app.bundle_id.to_ascii_lowercase().contains(token)
+        }) {
+            return Some(app.path.clone());
+        }
+    }
+    None
+}
+
+/// Open selected RAW or photo files in the user's preferred external RAW editor.
+#[tauri::command]
+pub fn open_in_raw_editor(paths: Vec<String>, preferred_app: Option<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("No files selected".to_string());
+    }
+    let installed = scan_installed_apps_cached();
+    let app_path = resolve_raw_editor_app(preferred_app.as_deref(), &installed)
+        .ok_or_else(|| "No supported RAW editor application found".to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("/usr/bin/open");
+        cmd.arg("-a").arg(&app_path);
+        for path in &paths {
+            cmd.arg(path);
+        }
+        let status = cmd
+            .status()
+            .map_err(|error| format!("Failed to launch RAW editor: {error}"))?;
+        if !status.success() {
+            return Err(format!("RAW editor exited with status {status}"));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app_path;
+        Err("Opening in external RAW editor is only supported on macOS".to_string())
+    }
+}
+
+#[cfg(test)]
+mod raw_editor_tests {
+    use super::{resolve_raw_editor_app, InstalledApp};
+
+    fn fake_app(name: &str, bundle_id: &str, path: &str) -> InstalledApp {
+        InstalledApp {
+            name: name.to_string(),
+            bundle_id: bundle_id.to_string(),
+            path: path.to_string(),
+            icon_path: None,
+            icon_base64: None,
+        }
+    }
+
+    #[test]
+    fn resolve_raw_editor_app_prioritizes_raw_editor_and_known_suites() {
+        let apps = vec![
+            fake_app("Preview", "com.apple.Preview", "/System/Applications/Preview.app"),
+            fake_app("darktable", "org.darktable", "/Applications/darktable.app"),
+            fake_app("RAW Editor", "com.aituring.raw-editor", "/Applications/RAW Editor.app"),
+        ];
+        assert_eq!(
+            resolve_raw_editor_app(None, &apps).as_deref(),
+            Some("/Applications/RAW Editor.app")
+        );
+        assert_eq!(
+            resolve_raw_editor_app(Some("/nonexistent/app"), &apps[..2]).as_deref(),
+            Some("/Applications/darktable.app")
+        );
+        assert_eq!(resolve_raw_editor_app(None, &apps[..1]), None);
+    }
+}

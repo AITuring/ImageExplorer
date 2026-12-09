@@ -50,5 +50,6 @@
   "people_cluster_mode_selected": "一键人物分类 ({{count}} 张)...",
   "exif_sync_mode": "一键补充 / 同步 EXIF 与 GPS...",
   "exif_sync_mode_selected": "补充 / 同步 EXIF 与 GPS ({{count}} 张)...",
-  "batch_rename": "批量重命名..."
+  "batch_rename": "批量重命名...",
+  "open_in_raw_editor": "在 RAW 编辑器中打开"
 }

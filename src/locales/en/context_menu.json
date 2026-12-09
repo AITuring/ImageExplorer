@@ -50,5 +50,6 @@
   "people_cluster_mode_selected": "Group by People ({{count}})...",
   "exif_sync_mode": "Repair / Sync EXIF & GPS...",
   "exif_sync_mode_selected": "Repair / Sync EXIF & GPS ({{count}})...",
-  "batch_rename": "Batch Rename..."
+  "batch_rename": "Batch Rename...",
+  "open_in_raw_editor": "Open in RAW Editor"
 }
