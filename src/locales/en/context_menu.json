@@ -54,5 +54,6 @@
   "new_folder_with_selection": "New Folder with Selection ({{count}} Items)",
   "make_alias": "Make Alias",
   "delete_immediately": "Delete Immediately...",
-  "download_icloud": "Download from iCloud"
+  "download_icloud": "Download from iCloud",
+  "open_in_raw_editor": "Open in RAW Editor"
 }

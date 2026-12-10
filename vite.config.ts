@@ -19,8 +19,8 @@ export default defineConfig(async () => ({
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
-          if (id.includes("react-dom") || id.includes("/react/")) return "react-vendor";
-          if (id.includes("@radix-ui")) return "radix-vendor";
+          if (id.includes("react-dom") || id.includes("/react/") || id.includes("@radix-ui"))
+            return "ui-vendor";
           if (id.includes("lucide-react")) return "lucide-vendor";
           if (id.includes("@tanstack")) return "tanstack-vendor";
           if (id.includes("@tauri-apps")) return "tauri-vendor";

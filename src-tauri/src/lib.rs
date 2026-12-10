@@ -24,7 +24,7 @@ mod zip_preview;
 use commands::apps::get_arw_embedded_jpeg;
 use commands::apps::{
     close_native_quick_look, get_app_icon, get_file_thumbnail, get_file_type_icon,
-    get_installed_apps, get_recommended_apps, get_sf_symbol, get_terminal_apps,
+    get_installed_apps, get_recommended_apps, get_sf_symbol, get_terminal_apps, open_in_raw_editor,
     open_in_terminal_with, open_native_quick_look, open_with, set_default_app_for_extension,
 };
 use commands::clipboard::{consume_cut_file_clipboard, read_file_clipboard, write_file_clipboard};
@@ -1593,6 +1593,7 @@ pub fn run() {
             set_default_app_for_extension,
             share_files,
             download_icloud_item,
+            open_in_raw_editor,
             open_in_terminal_with,
             open_native_quick_look,
             close_native_quick_look,

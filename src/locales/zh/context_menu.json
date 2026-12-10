@@ -54,5 +54,6 @@
   "new_folder_with_selection": "用所选项目新建文件夹 ({{count}} 项)",
   "make_alias": "制作替身",
   "delete_immediately": "立即删除...",
-  "download_icloud": "从 iCloud 下载"
+  "download_icloud": "从 iCloud 下载",
+  "open_in_raw_editor": "在 RAW 编辑器中打开"
 }

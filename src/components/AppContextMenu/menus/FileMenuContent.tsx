@@ -11,6 +11,7 @@ import { isCommandEnabled, runCommand } from "@/lib/commands";
 import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
 import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
+import { filterRawEditorPaths } from "@/lib/rawEditor";
 import { FileEntry, FileActions } from "@/types";
 import { SYSTEM_PATHS, SF_SYMBOLS } from "@/constants/paths";
 import { MenuItem } from "../MenuItem";
@@ -35,6 +36,7 @@ import {
   RotateCw,
   Scissors,
   CloudDownload,
+  SlidersHorizontal,
   Share,
   Terminal,
   Trash2,
@@ -271,6 +273,19 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
           }
         />
       )}
+
+      {(() => {
+        const rawPaths = filterRawEditorPaths(targets);
+        if (rawPaths.length === 0) return null;
+        return (
+          <MenuItem
+            sysIcon={{ type: "sfsymbol", value: "slider.horizontal.3" }}
+            fallbackIcon={SlidersHorizontal}
+            label={t("context_menu.open_in_raw_editor")}
+            onClick={() => void invoke("open_in_raw_editor", { paths: rawPaths })}
+          />
+        );
+      })()}
 
       {targets.length >= 2 &&
         actions.onCompare &&
