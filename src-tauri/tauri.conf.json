@@ -37,6 +37,7 @@
         "scope": {
           "allow": [
             "$HOME/**",
+            "/Volumes/**",
             "$RESOURCE/**",
             "$APP/**",
             "$APPDATA/**",

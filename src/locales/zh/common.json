@@ -4,6 +4,9 @@
   "common": {
     "cancel": "取消",
     "confirm": "确定",
+    "save": "保存",
+    "delete": "删除",
+    "close": "关闭",
     "yes": "是",
     "no": "否",
     "loading": "加载中...",
@@ -213,7 +216,8 @@
     "permissions_failed": "无法修改权限：{{error}}",
     "open_with": "打开方式",
     "change_all": "全部更改...",
-    "change_all_done": "已将 .{{ext}} 文件的默认打开方式更新为所选应用。"
+    "change_all_done": "已将 .{{ext}} 文件的默认打开方式更新为所选应用。",
+    "change_all_failed": "无法更改默认打开方式：{{error}}"
   },
   "folder_sharpness": {
     "title": "疑似不清晰的图片",

@@ -1,4 +1,5 @@
 import { toast } from "@/stores/toast";
+import { confirmDialog } from "@/stores/confirmDialog";
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -167,7 +168,13 @@ export function useFileOperations({
         entries.length === 1
           ? t("file_list.confirm_delete_immediately_single", { name: entries[0].name })
           : t("file_list.confirm_delete_immediately_multi", { count: entries.length });
-      if (!window.confirm(promptMessage)) {
+      if (
+        !(await confirmDialog({
+          title: t("context_menu.delete_immediately"),
+          description: promptMessage,
+          destructive: true,
+        }))
+      ) {
         return;
       }
       try {
@@ -178,7 +185,7 @@ export function useFileOperations({
         await onRefresh(true);
       } catch (error) {
         console.error("Failed to permanently delete items:", error);
-        alert(t("file_list.error_delete", { error: String(error) }));
+        toast.error(t("file_list.error_delete", { error: String(error) }));
       }
     },
     [currentPath, onRefresh, t]
@@ -203,7 +210,7 @@ export function useFileOperations({
         onStartRename(newFolderPath, createdName);
       } catch (error) {
         console.error("Failed to create folder with selection:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [currentPath, onRefresh, onStartRename, t]
@@ -220,7 +227,7 @@ export function useFileOperations({
         await onRefresh(true);
       } catch (error) {
         console.error("Failed to create alias:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [currentPath, onRefresh, t]

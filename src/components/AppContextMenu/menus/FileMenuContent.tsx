@@ -7,6 +7,7 @@ import {
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { useClipboard } from "@/stores/clipboard";
+import { toast } from "@/stores/toast";
 import { isCommandEnabled, runCommand } from "@/lib/commands";
 import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
 import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
@@ -139,23 +140,24 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
           sysIcon={{ type: "sfsymbol", value: "icloud.and.arrow.down" }}
           fallbackIcon={CloudDownload}
           label={t("context_menu.download_icloud")}
-          onClick={() => void invoke("download_icloud_item", { path: entry.path })}
+          onClick={() =>
+            void invoke("download_icloud_item", { path: entry.path }).catch((error) => {
+              toast.error(String(error));
+            })
+          }
         />
       )}
-
-      <MenuItem
-        sysIcon={{ type: "sfsymbol", value: "square.and.arrow.up" }}
-        fallbackIcon={Share}
-        label={t("context_menu.share")}
-        onClick={() => void invoke("share_files", { paths: targets.map((target) => target.path) })}
-      />
 
       {entry.is_dir && (
         <MenuItem
           sysIcon={{ type: "path", value: SYSTEM_PATHS.TERMINAL_APP }}
           fallbackIcon={Terminal}
           label={t("context_menu.open_in_terminal")}
-          onClick={() => openWithService.openInDefaultTerminal(entry.path)}
+          onClick={() =>
+            void openWithService.openInDefaultTerminal(entry.path).catch((error) => {
+              toast.error(String(error));
+            })
+          }
         />
       )}
 
@@ -282,7 +284,11 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
             sysIcon={{ type: "sfsymbol", value: "slider.horizontal.3" }}
             fallbackIcon={SlidersHorizontal}
             label={t("context_menu.open_in_raw_editor")}
-            onClick={() => void invoke("open_in_raw_editor", { paths: rawPaths })}
+            onClick={() =>
+              void invoke("open_in_raw_editor", { paths: rawPaths }).catch((error) => {
+                toast.error(String(error));
+              })
+            }
           />
         );
       })()}

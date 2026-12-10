@@ -37,7 +37,7 @@ use commands::fs::{
     open_file, open_in_terminal, open_url, read_camera_af_metadata, read_image_base64,
     read_image_dimensions, read_image_metadata, read_text_file, rename, resolve_original_path,
     restore_directory_bookmarks, save_directory_bookmark, set_file_comment, set_file_locked,
-    set_file_permissions, set_file_tags, share_files, toggle_file_tag, DirectorySizeState,
+    set_file_permissions, set_file_tags, toggle_file_tag, DirectorySizeState,
 };
 use commands::search::{
     cancel_directory_search, get_smart_files, search_directory, search_files, search_spotlight,
@@ -1408,7 +1408,9 @@ pub fn run() {
         .manage(DirectorySizeState::default())
         .manage(Arc::new(storage_analyzer::StorageAnalysisState::default()))
         .setup(move |app| {
-            let window = app.get_webview_window("main").unwrap();
+            let window = app
+                .get_webview_window("main")
+                .ok_or("Main webview window not found")?;
 
             #[cfg(target_os = "macos")]
             {
@@ -1486,18 +1488,40 @@ pub fn run() {
                 }
             }
         })
-        .on_window_event(|window, event| {
-            // 当新窗口创建时应用 vibrancy
-            if let tauri::WindowEvent::Focused(true) = event {
+        .on_window_event({
+            #[cfg(target_os = "macos")]
+            let vibrancy_applied = {
+                let mut set = std::collections::HashSet::new();
+                set.insert("main".to_string());
+                std::sync::Mutex::new(set)
+            };
+            move |window, event| {
                 #[cfg(target_os = "macos")]
+                match event {
+                    tauri::WindowEvent::Focused(true) => {
+                        let should_apply = vibrancy_applied
+                            .lock()
+                            .map(|mut set| set.insert(window.label().to_string()))
+                            .unwrap_or(false);
+                        if should_apply {
+                            let _ = apply_vibrancy(
+                                window,
+                                NSVisualEffectMaterial::UnderWindowBackground,
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        if let Ok(mut set) = vibrancy_applied.lock() {
+                            set.remove(window.label());
+                        }
+                    }
+                    _ => {}
+                }
+                #[cfg(not(target_os = "macos"))]
                 {
-                    // 对所有窗口应用 vibrancy（如果还未应用）
-                    let _ = apply_vibrancy(
-                        window,
-                        NSVisualEffectMaterial::UnderWindowBackground,
-                        None,
-                        None,
-                    );
+                    let _ = (window, event);
                 }
             }
         })
@@ -1591,7 +1615,6 @@ pub fn run() {
             get_file_type_icon,
             open_with,
             set_default_app_for_extension,
-            share_files,
             download_icloud_item,
             open_in_raw_editor,
             open_in_terminal_with,

@@ -1189,9 +1189,12 @@ fn set_file_locked_blocking(file_path: &Path, locked: bool) -> Result<bool, Stri
             current_flags & !libc::UF_IMMUTABLE
         };
 
+        extern "C" {
+            fn lchflags(path: *const libc::c_char, flags: u32) -> libc::c_int;
+        }
         let c_path = CString::new(file_path.as_os_str().as_bytes())
             .map_err(|_| "Invalid file path containing NUL byte".to_string())?;
-        let rc = unsafe { libc::chflags(c_path.as_ptr(), next_flags) };
+        let rc = unsafe { lchflags(c_path.as_ptr(), next_flags) };
         if rc != 0 {
             return Err(format!(
                 "Failed to {} {}: {}",
@@ -1393,7 +1396,15 @@ pub fn open_file(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_url(url: String) -> Result<(), String> {
-    open::that(url).map_err(|e| e.to_string())
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:"))
+    {
+        return Err("Only http, https, and mailto URLs are allowed".to_string());
+    }
+    open::that(trimmed).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2886,47 +2897,6 @@ pub(crate) fn is_icloud_placeholder_name(name: &str) -> bool {
     name.starts_with('.') && name.ends_with(".icloud") && name.len() > 8
 }
 
-/// Open the native macOS NSSharingServicePicker (AirDrop, Messages, Mail, etc.) for the given paths.
-#[tauri::command]
-pub fn share_files(paths: Vec<String>) -> Result<(), String> {
-    if paths.is_empty() {
-        return Err("No files selected to share".to_string());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn imageexplorer_show_share_picker(
-                paths_json: *const std::os::raw::c_char,
-                out_error: *mut *mut std::os::raw::c_char,
-            ) -> bool;
-            fn imageexplorer_free_c_string(ptr: *mut std::os::raw::c_char);
-        }
-        let json = serde_json::to_string(&paths).map_err(|error| error.to_string())?;
-        let c_json = std::ffi::CString::new(json)
-            .map_err(|_| "Share path contains an interior NUL byte".to_string())?;
-        let mut error_ptr: *mut std::os::raw::c_char = std::ptr::null_mut();
-        let ok = unsafe { imageexplorer_show_share_picker(c_json.as_ptr(), &mut error_ptr) };
-        if !ok {
-            let message = if !error_ptr.is_null() {
-                let text = unsafe { std::ffi::CStr::from_ptr(error_ptr) }
-                    .to_string_lossy()
-                    .into_owned();
-                unsafe { imageexplorer_free_c_string(error_ptr) };
-                text
-            } else {
-                "Failed to open macOS Share sheet".to_string()
-            };
-            return Err(message);
-        }
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = paths;
-        Err("System Share menu is only supported on macOS".to_string())
-    }
-}
-
 /// Trigger macOS NSFileManager to download an evicted iCloud Drive placeholder item.
 #[tauri::command]
 pub fn download_icloud_item(path: String) -> Result<(), String> {
@@ -2980,6 +2950,11 @@ pub fn exists(path: String) -> bool {
 pub fn open_in_terminal(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        let target_path = Path::new(&path);
+        if !target_path.is_dir() {
+            return Err("Directory does not exist".to_string());
+        }
+
         // 使用 POSIX path 变量避免注入，不需要手动转义
         // AppleScript 的 quoted form of 会正确处理所有特殊字符
         let script = format!(
@@ -2995,7 +2970,7 @@ end tell"#,
             path.replace("\\", "\\\\").replace("\"", "\\\"")
         );
 
-        std::process::Command::new("osascript")
+        std::process::Command::new("/usr/bin/osascript")
             .arg("-e")
             .arg(&script)
             .spawn()

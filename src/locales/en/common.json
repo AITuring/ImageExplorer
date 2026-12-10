@@ -4,6 +4,9 @@
   "common": {
     "cancel": "Cancel",
     "confirm": "Confirm",
+    "save": "Save",
+    "delete": "Delete",
+    "close": "Close",
     "yes": "Yes",
     "no": "No",
     "loading": "Loading...",
@@ -213,7 +216,8 @@
     "permissions_failed": "Could not update permissions: {{error}}",
     "open_with": "Open with",
     "change_all": "Change All...",
-    "change_all_done": "Default application updated for .{{ext}} files."
+    "change_all_done": "Default application updated for .{{ext}} files.",
+    "change_all_failed": "Could not update default application: {{error}}"
   },
   "folder_sharpness": {
     "title": "Possibly blurry photos",

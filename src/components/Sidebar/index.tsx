@@ -32,6 +32,7 @@ import { getLocationName, useLocations } from "@/stores/locations";
 import { useSmartFolders } from "@/stores/smartFolders";
 import { buildSpotlightSmartPath } from "@/lib/smartFolders";
 import { promptAndConnectToServer } from "@/lib/connectServer";
+import { openWithService } from "@/lib/openWith";
 import { FINDER_TAG_PRESETS } from "@/lib/finderTags";
 import { SMART_FOLDER_PREFIX } from "@/constants/config";
 import {
@@ -134,7 +135,10 @@ function SidebarLocationRow({
     onOpen: () => onNavigate(path),
     onOpenInNewTab: () => onOpenInNewTab(path),
     onOpenInNewWindow: () => openPathInNewWindow(path),
-    onOpenInTerminal: () => invoke("open_in_terminal", { path }),
+    onOpenInTerminal: () =>
+      void openWithService.openInDefaultTerminal(path).catch((error) => {
+        toast.error(String(error));
+      }),
     path,
     name: label,
     onToggleFavorite,
@@ -343,7 +347,10 @@ function FolderTreeItem({
     onOpen: () => onNavigate(item.path),
     onOpenInNewTab: () => onOpenInNewTab(item.path),
     onOpenInNewWindow: () => openPathInNewWindow(item.path),
-    onOpenInTerminal: () => invoke("open_in_terminal", { path: item.path }),
+    onOpenInTerminal: () =>
+      void openWithService.openInDefaultTerminal(item.path).catch((error) => {
+        toast.error(String(error));
+      }),
     path: item.path,
     name: item.name,
     onRemoveFromSidebar: () => onHide(item.path),
@@ -771,7 +778,10 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
                   onOpen: () => onNavigate(item.path),
                   onOpenInNewTab: () => handleOpenInNewTab(item.path),
                   onOpenInNewWindow: () => openPathInNewWindow(item.path),
-                  onOpenInTerminal: () => invoke("open_in_terminal", { path: item.path }),
+                  onOpenInTerminal: () =>
+                    void openWithService.openInDefaultTerminal(item.path).catch((error) => {
+                      toast.error(String(error));
+                    }),
                   path: item.path,
                   name: item.name,
                   onRemoveFromSidebar: () => void hideSidebarPath(item.path),
@@ -910,7 +920,10 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
                     onOpen: () => onNavigate(volume.path),
                     onOpenInNewTab: () => handleOpenInNewTab(volume.path),
                     onOpenInNewWindow: () => openPathInNewWindow(volume.path),
-                    onOpenInTerminal: () => invoke("open_in_terminal", { path: volume.path }),
+                    onOpenInTerminal: () =>
+                      void openWithService.openInDefaultTerminal(volume.path).catch((error) => {
+                        toast.error(String(error));
+                      }),
                     path: volume.path,
                     name: volume.name,
                     onEject: () => void handleEjectVolume(volume),

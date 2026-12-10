@@ -66,6 +66,7 @@ export function SdIngestDialog({ onNavigate }: SdIngestDialogProps) {
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     setResult(null);
     setError(null);
     if (initialSourceDir) {
@@ -73,20 +74,28 @@ export function SdIngestDialog({ onNavigate }: SdIngestDialogProps) {
     }
     void invoke<MountedVolume[]>("get_mounted_volumes")
       .then((list) => {
+        if (cancelled) return;
         setVolumes(list);
-        if (!initialSourceDir && !sourceDir && list.length > 0) {
+        if (!initialSourceDir && list.length > 0) {
           const removable = list.find((v) => v.is_removable) ?? list[0];
-          setSourceDir(removable.path);
+          setSourceDir((prev) => prev || removable.path);
         }
       })
-      .catch(() => setVolumes([]));
+      .catch(() => {
+        if (!cancelled) setVolumes([]);
+      });
 
-    if (!destDir) {
-      void invoke<string>("get_home_dir")
-        .then((home) => setDestDir(`${home.replace(/\/+$/, "")}/Pictures/Imported`))
-        .catch(() => undefined);
-    }
-  }, [destDir, initialSourceDir, isOpen, sourceDir]);
+    void invoke<string>("get_home_dir")
+      .then((home) => {
+        if (cancelled) return;
+        setDestDir((prev) => prev || `${home.replace(/\/+$/, "")}/Pictures/Imported`);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialSourceDir, isOpen]);
 
   const refreshPlan = useCallback(async () => {
     if (!sourceDir.trim() || !destDir.trim()) {

@@ -14,8 +14,8 @@
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
     
-    <!-- 继承权限到子进程（如打开终端） -->
-    <key>com.apple.security.inherit</key>
+    <!-- Apple Events 自动化权限（用于 Finder 废纸篓还原、打开终端等） -->
+    <key>com.apple.security.automation.apple-events</key>
     <true/>
     
     <!-- App Sandbox -->

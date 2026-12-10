@@ -172,6 +172,9 @@ fn quicklook_thumbnail_path(output_dir: &Path, source_path: &Path) -> Option<Pat
 
 #[cfg(target_os = "macos")]
 fn generate_quicklook_thumbnail_bytes(path: &Path, size: f64) -> Option<Vec<u8>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static QL_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
     if path.is_dir() {
         return None;
     }
@@ -179,11 +182,17 @@ fn generate_quicklook_thumbnail_bytes(path: &Path, size: f64) -> Option<Vec<u8>>
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     let path_hash = hasher.finish();
+    let seq = QL_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let temp_root = std::env::temp_dir().join("imageexplorer-quicklook");
-    let cache_hint = format!("{}-{}", path_hash, size.round() as u32);
+    let cache_hint = format!(
+        "{}-{}-{}-{}",
+        path_hash,
+        size.round() as u32,
+        std::process::id(),
+        seq
+    );
     let output_dir = temp_root.join(cache_hint);
 
-    let _ = fs::remove_dir_all(&output_dir);
     fs::create_dir_all(&output_dir).ok()?;
 
     let status = Command::new("/usr/bin/qlmanage")
@@ -360,18 +369,10 @@ pub fn get_raw_embedded_jpeg_bytes_blocking(
     let extracted = match cached_source {
         Some(bytes) => Some(bytes),
         None => crate::raw_preview::extract_embedded_jpeg_from_path(path_obj).map(|bytes| {
-            raw_extracted_jpeg_cache()
-                .lock()
-                .map(|mut guard| guard.insert(source_key, bytes))
-                .unwrap_or_else(|err| {
-                    std::sync::Arc::new(
-                        err.into_inner()
-                            .entries
-                            .pop_back()
-                            .map(|(_, v)| (*v).clone())
-                            .unwrap_or_default(),
-                    )
-                })
+            match raw_extracted_jpeg_cache().lock() {
+                Ok(mut guard) => guard.insert(source_key, bytes),
+                Err(_) => std::sync::Arc::new(bytes),
+            }
         }),
     };
 
@@ -575,62 +576,78 @@ pub async fn get_terminal_apps() -> Vec<InstalledApp> {
 
 /// 获取指定文件的推荐打开应用
 #[tauri::command]
-pub async fn get_recommended_apps(path: String) -> Vec<InstalledApp> {
+pub async fn get_recommended_apps(app: tauri::AppHandle, path: String) -> Vec<InstalledApp> {
     #[cfg(target_os = "macos")]
     {
-        use objc2_app_kit::NSWorkspace;
-        use objc2_foundation::{NSBundle, NSString, NSURL};
+        let (tx, mut rx) = tauri::async_runtime::channel(1);
+        let path_clone = path.clone();
 
-        unsafe {
-            let workspace = NSWorkspace::sharedWorkspace();
-            let path_ns = NSString::from_str(&path);
-            let file_url = NSURL::fileURLWithPath(&path_ns);
+        if app
+            .run_on_main_thread(move || {
+                use objc2_app_kit::NSWorkspace;
+                use objc2_foundation::{NSBundle, NSString, NSURL};
 
-            let app_urls = workspace.URLsForApplicationsToOpenURL(&file_url);
-            let mut results = Vec::new();
-            let count = app_urls.count();
+                let results = unsafe {
+                    let workspace = NSWorkspace::sharedWorkspace();
+                    let path_ns = NSString::from_str(&path_clone);
+                    let file_url = NSURL::fileURLWithPath(&path_ns);
 
-            for i in 0..count {
-                let app_url = app_urls.objectAtIndex(i);
+                    let app_urls = workspace.URLsForApplicationsToOpenURL(&file_url);
+                    let mut results = Vec::new();
+                    let count = app_urls.count();
 
-                // Get Path
-                let app_path_ns = app_url.path();
-                let app_path = app_path_ns.map(|s| s.to_string()).unwrap_or_default();
+                    for i in 0..count {
+                        let app_url = app_urls.objectAtIndex(i);
 
-                // Get Bundle ID
-                let bundle = NSBundle::bundleWithURL(&app_url);
-                let bundle_id = if let Some(b) = &bundle {
-                    b.bundleIdentifier()
-                        .map(|s| s.to_string())
-                        .unwrap_or_default()
-                } else {
-                    String::new()
+                        // Get Path
+                        let app_path_ns = app_url.path();
+                        let app_path = app_path_ns.map(|s| s.to_string()).unwrap_or_default();
+
+                        // Get Bundle ID
+                        let bundle = NSBundle::bundleWithURL(&app_url);
+                        let bundle_id = if let Some(b) = &bundle {
+                            b.bundleIdentifier()
+                                .map(|s| s.to_string())
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+
+                        // Get Name from file system
+                        let mut name = app_url
+                            .lastPathComponent()
+                            .map(|s| s.to_string())
+                            .unwrap_or_default();
+                        if name.ends_with(".app") {
+                            name = name[..name.len() - 4].to_string();
+                        }
+
+                        results.push(InstalledApp {
+                            name,
+                            bundle_id: bundle_id.clone(),
+                            path: app_path,
+                            icon_path: None,
+                            icon_base64: None,
+                            is_terminal: TERMINAL_BUNDLE_IDS.contains(&bundle_id.as_str()),
+                        });
+                    }
+                    results
                 };
-
-                // Get Name from file system
-                let mut name = app_url
-                    .lastPathComponent()
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                if name.ends_with(".app") {
-                    name = name[..name.len() - 4].to_string();
-                }
-
-                results.push(InstalledApp {
-                    name,
-                    bundle_id: bundle_id.clone(),
-                    path: app_path,
-                    icon_path: None,
-                    icon_base64: None,
-                    is_terminal: TERMINAL_BUNDLE_IDS.contains(&bundle_id.as_str()),
-                });
-            }
-            results
+                let _ = tx.try_send(results);
+            })
+            .is_err()
+        {
+            return Vec::new();
         }
+
+        rx.recv().await.unwrap_or_default()
     }
 
     #[cfg(not(target_os = "macos"))]
-    Vec::new()
+    {
+        let _ = (app, path);
+        Vec::new()
+    }
 }
 
 /// 获取应用图标 (Base64)
@@ -644,25 +661,30 @@ pub async fn get_app_icon(app: tauri::AppHandle, app_path: String) -> Option<Str
 
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, mut rx) = tauri::async_runtime::channel(1);
         let path_clone = app_path.clone();
 
         // 将 AppKit 调用调度到主线程，避免崩溃
-        let _ = app.run_on_main_thread(move || {
-            use objc2_app_kit::NSWorkspace;
-            use objc2_foundation::NSString;
+        if app
+            .run_on_main_thread(move || {
+                use objc2_app_kit::NSWorkspace;
+                use objc2_foundation::NSString;
 
-            let result = unsafe {
-                let workspace = NSWorkspace::sharedWorkspace();
-                let path_ns = NSString::from_str(&path_clone);
-                let icon = workspace.iconForFile(&path_ns);
-                icon_utils::ns_image_to_base64(&icon, 128.0)
-            };
-            let _ = tx.send(result);
-        });
+                let result = unsafe {
+                    let workspace = NSWorkspace::sharedWorkspace();
+                    let path_ns = NSString::from_str(&path_clone);
+                    let icon = workspace.iconForFile(&path_ns);
+                    icon_utils::ns_image_to_base64(&icon, 128.0)
+                };
+                let _ = tx.try_send(result);
+            })
+            .is_err()
+        {
+            return None;
+        }
 
         // 等待主线程结果
-        let result = rx.recv().unwrap_or(None);
+        let result = rx.recv().await.flatten();
 
         // 存入缓存
         if let Some(ref base64) = result {
@@ -805,57 +827,67 @@ pub async fn get_sf_symbol(app: tauri::AppHandle, name: String) -> Option<String
 
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, mut rx) = tauri::async_runtime::channel(1);
         let name_clone = name.clone();
 
-        let _ = app.run_on_main_thread(move || {
-            use base64::{engine::general_purpose, Engine as _};
-            use objc2::ClassType;
-            use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSImage, NSPNGFileType};
-            use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+        if app
+            .run_on_main_thread(move || {
+                use base64::{engine::general_purpose, Engine as _};
+                use objc2::ClassType;
+                use objc2_app_kit::{
+                    NSBitmapImageRep, NSCompositingOperation, NSImage, NSPNGFileType,
+                };
+                use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
-            let result = unsafe {
-                let name_ns = NSString::from_str(&name_clone);
-                if let Some(base_image) =
-                    NSImage::imageWithSystemSymbolName_accessibilityDescription(&name_ns, None)
-                {
-                    // Create a new target image of 128x128
-                    let size = NSSize::new(128.0, 128.0);
-                    let target_image = NSImage::initWithSize(NSImage::alloc(), size);
+                let result = unsafe {
+                    let name_ns = NSString::from_str(&name_clone);
+                    if let Some(base_image) =
+                        NSImage::imageWithSystemSymbolName_accessibilityDescription(&name_ns, None)
+                    {
+                        // Create a new target image of 128x128
+                        let size = NSSize::new(128.0, 128.0);
+                        let target_image = NSImage::initWithSize(NSImage::alloc(), size);
 
-                    // Lock focus to draw into the target image
-                    target_image.lockFocus();
+                        // Lock focus to draw into the target image
+                        target_image.lockFocus();
 
-                    // Draw the symbol filling the rect
-                    base_image.drawInRect_fromRect_operation_fraction(
-                        NSRect::new(NSPoint::new(0.0, 0.0), size),
-                        NSRect::ZERO,
-                        NSCompositingOperation::SourceOver,
-                        1.0,
-                    );
+                        // Draw the symbol filling the rect
+                        base_image.drawInRect_fromRect_operation_fraction(
+                            NSRect::new(NSPoint::new(0.0, 0.0), size),
+                            NSRect::ZERO,
+                            NSCompositingOperation::SourceOver,
+                            1.0,
+                        );
 
-                    target_image.unlockFocus();
+                        target_image.unlockFocus();
 
-                    if let Some(tiff_data) = target_image.TIFFRepresentation() {
-                        if let Some(bitmap_rep) = NSBitmapImageRep::imageRepWithData(&tiff_data) {
-                            let props = NSDictionary::new();
-                            bitmap_rep
-                                .representationUsingType_properties(NSPNGFileType, &props)
-                                .map(|png_data| general_purpose::STANDARD.encode(png_data.bytes()))
+                        if let Some(tiff_data) = target_image.TIFFRepresentation() {
+                            if let Some(bitmap_rep) = NSBitmapImageRep::imageRepWithData(&tiff_data)
+                            {
+                                let props = NSDictionary::new();
+                                bitmap_rep
+                                    .representationUsingType_properties(NSPNGFileType, &props)
+                                    .map(|png_data| {
+                                        general_purpose::STANDARD.encode(png_data.bytes())
+                                    })
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }
                     } else {
                         None
                     }
-                } else {
-                    None
-                }
-            };
-            let _ = tx.send(result);
-        });
+                };
+                let _ = tx.try_send(result);
+            })
+            .is_err()
+        {
+            return None;
+        }
 
-        let result = rx.recv().unwrap_or(None);
+        let result = rx.recv().await.flatten();
         if let Some(ref base64) = result {
             crate::cache::set_icon_cache(cache_key, base64.clone());
         }
@@ -877,23 +909,28 @@ pub async fn get_file_type_icon(app: tauri::AppHandle, ext: String) -> Option<St
 
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, mut rx) = tauri::async_runtime::channel(1);
         let ext_clone = ext.clone();
 
-        let _ = app.run_on_main_thread(move || {
-            use objc2_app_kit::NSWorkspace;
-            use objc2_foundation::NSString;
+        if app
+            .run_on_main_thread(move || {
+                use objc2_app_kit::NSWorkspace;
+                use objc2_foundation::NSString;
 
-            let result = unsafe {
-                let workspace = NSWorkspace::sharedWorkspace();
-                let ext_ns = NSString::from_str(&ext_clone);
-                let icon = workspace.iconForFileType(&ext_ns);
-                icon_utils::ns_image_to_base64(&icon, 128.0)
-            };
-            let _ = tx.send(result);
-        });
+                let result = unsafe {
+                    let workspace = NSWorkspace::sharedWorkspace();
+                    let ext_ns = NSString::from_str(&ext_clone);
+                    let icon = workspace.iconForFileType(&ext_ns);
+                    icon_utils::ns_image_to_base64(&icon, 128.0)
+                };
+                let _ = tx.try_send(result);
+            })
+            .is_err()
+        {
+            return None;
+        }
 
-        let result = rx.recv().unwrap_or(None);
+        let result = rx.recv().await.flatten();
 
         // 存入缓存
         if let Some(ref base64) = result {
@@ -1130,33 +1167,40 @@ fn resolve_raw_editor_app(
 
 /// Open selected RAW or photo files in the user's preferred external RAW editor.
 #[tauri::command]
-pub fn open_in_raw_editor(paths: Vec<String>, preferred_app: Option<String>) -> Result<(), String> {
+pub async fn open_in_raw_editor(
+    paths: Vec<String>,
+    preferred_app: Option<String>,
+) -> Result<(), String> {
     if paths.is_empty() {
         return Err("No files selected".to_string());
     }
-    let installed = scan_installed_apps_cached();
-    let app_path = resolve_raw_editor_app(preferred_app.as_deref(), &installed)
-        .ok_or_else(|| "No supported RAW editor application found".to_string())?;
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("/usr/bin/open");
-        cmd.arg("-a").arg(&app_path);
-        for path in &paths {
-            cmd.arg(path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let installed = scan_installed_apps_cached();
+        let app_path = resolve_raw_editor_app(preferred_app.as_deref(), &installed)
+            .ok_or_else(|| "No supported RAW editor application found".to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("/usr/bin/open");
+            cmd.arg("-a").arg(&app_path);
+            for path in &paths {
+                cmd.arg(path);
+            }
+            let status = cmd
+                .status()
+                .map_err(|error| format!("Failed to launch RAW editor: {error}"))?;
+            if !status.success() {
+                return Err(format!("RAW editor exited with status {status}"));
+            }
+            Ok(())
         }
-        let status = cmd
-            .status()
-            .map_err(|error| format!("Failed to launch RAW editor: {error}"))?;
-        if !status.success() {
-            return Err(format!("RAW editor exited with status {status}"));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = app_path;
+            Err("Opening in external RAW editor is only supported on macOS".to_string())
         }
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app_path;
-        Err("Opening in external RAW editor is only supported on macOS".to_string())
-    }
+    })
+    .await
+    .map_err(|error| format!("Failed to run RAW editor task: {error}"))?
 }
 
 #[cfg(test)]

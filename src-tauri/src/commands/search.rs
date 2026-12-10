@@ -212,17 +212,18 @@ fn search_files_parallel(
 
                     // 匹配文件名
                     if pattern.is_match(&name) {
-                        let mut r = results.lock().unwrap();
-                        if r.len() < limit {
-                            r.push(SearchResult {
-                                name,
-                                path: path.to_string_lossy().to_string(),
-                                is_dir: entry.file_type().is_some_and(|kind| kind.is_dir()),
-                            });
-                            found_count.store(r.len(), Ordering::Relaxed);
-                        }
-                        if r.len() >= limit {
-                            return WalkState::Quit;
+                        if let Ok(mut r) = results.lock() {
+                            if r.len() < limit {
+                                r.push(SearchResult {
+                                    name,
+                                    path: path.to_string_lossy().to_string(),
+                                    is_dir: entry.file_type().is_some_and(|kind| kind.is_dir()),
+                                });
+                                found_count.store(r.len(), Ordering::Relaxed);
+                            }
+                            if r.len() >= limit {
+                                return WalkState::Quit;
+                            }
                         }
                     }
                 }

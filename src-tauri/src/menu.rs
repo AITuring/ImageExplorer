@@ -10,7 +10,16 @@ use tauri::AppHandle;
 
 /// 获取应用数据目录下的 settings.json 路径
 fn get_settings_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|p| p.join("app.hyperexplorer.app").join("settings.json"))
+    let data_dir = dirs::data_dir()?;
+    let current = data_dir.join("app.imageexplorer").join("settings.json");
+    if current.exists() {
+        return Some(current);
+    }
+    let legacy = data_dir.join("app.hyperexplorer.app").join("settings.json");
+    if legacy.exists() {
+        return Some(legacy);
+    }
+    Some(current)
 }
 
 /// 从 settings.json 读取语言设置
