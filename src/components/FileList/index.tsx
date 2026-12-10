@@ -17,7 +17,6 @@ import { FileEntry, FileActions } from "@/types";
 import { useViewMode } from "@/stores/viewMode";
 import { useTabs } from "@/hooks/useTabs";
 import { useSetting } from "@/hooks/useSetting";
-import { QuickLook } from "@/components/QuickLook";
 import { SMART_FOLDER_PREFIX } from "@/constants/config";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -72,6 +71,9 @@ import {
   type ColumnSelectionContext,
 } from "./components/FileColumnView";
 
+const QuickLook = lazy(() =>
+  import("@/components/QuickLook").then((m) => ({ default: m.QuickLook }))
+);
 const PhotoCompareDialog = lazy(() =>
   import("@/components/PhotoCompareDialog").then((m) => ({ default: m.PhotoCompareDialog }))
 );
@@ -2231,8 +2233,9 @@ export function FileList({
         </div>
       </AppContextMenu>
 
-      {!useNativeQuickLook && (
-        <QuickLook
+      {!useNativeQuickLook && quickLookEntry && (
+        <Suspense fallback={null}>
+          <QuickLook
           entry={quickLookEntry}
           entries={sortedEntries}
           entryAnalysis={quickLookEntry ? photoAnalysis.get(quickLookEntry.path) : undefined}
@@ -2246,6 +2249,7 @@ export function FileList({
           onExtract={handleQuickLookExtract}
           onNavigate={handleQuickLookNavigate}
         />
+        </Suspense>
       )}
 
       {compareEntries && (

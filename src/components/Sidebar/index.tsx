@@ -1,7 +1,6 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { SettingsDialog } from "@/components/SettingsDialog";
 import {
   Image,
   FileText,
@@ -48,6 +47,10 @@ import { useTabs } from "@/hooks/useTabs";
 
 import { FileEntry, FolderItem, MountedVolume, SidebarItemActions } from "@/types";
 import { toast } from "@/stores/toast";
+
+const SettingsDialog = lazy(() =>
+  import("@/components/SettingsDialog").then((m) => ({ default: m.SettingsDialog }))
+);
 
 interface SidebarProps {
   currentPath: string;
@@ -1132,7 +1135,11 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
         </div>
       </div>
 
-      <SettingsDialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
+        </Suspense>
+      )}
 
       <div
         role="separator"
