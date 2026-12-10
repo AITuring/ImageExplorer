@@ -210,7 +210,10 @@
     "perm_ro": "只读",
     "perm_none": "无访问权限",
     "apply_permissions": "应用",
-    "permissions_failed": "无法修改权限：{{error}}"
+    "permissions_failed": "无法修改权限：{{error}}",
+    "open_with": "打开方式",
+    "change_all": "全部更改...",
+    "change_all_done": "已将 .{{ext}} 文件的默认打开方式更新为所选应用。"
   },
   "folder_sharpness": {
     "title": "疑似不清晰的图片",

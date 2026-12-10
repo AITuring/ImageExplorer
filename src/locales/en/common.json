@@ -210,7 +210,10 @@
     "perm_ro": "Read Only",
     "perm_none": "No Access",
     "apply_permissions": "Apply",
-    "permissions_failed": "Could not update permissions: {{error}}"
+    "permissions_failed": "Could not update permissions: {{error}}",
+    "open_with": "Open with",
+    "change_all": "Change All...",
+    "change_all_done": "Default application updated for .{{ext}} files."
   },
   "folder_sharpness": {
     "title": "Possibly blurry photos",

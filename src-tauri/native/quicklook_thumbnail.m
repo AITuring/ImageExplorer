@@ -2502,3 +2502,97 @@ char *imageexplorer_resolve_security_bookmark(
         return imageexplorer_copy_utf8(url.path);
     }
 }
+
+bool imageexplorer_show_share_picker(const char *paths_json, char **out_error) {
+    @autoreleasepool {
+        if (paths_json == NULL) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"No paths provided");
+            return false;
+        }
+        NSData *jsonData = [NSData dataWithBytes:paths_json length:strlen(paths_json)];
+        NSError *jsonError = nil;
+        id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:&jsonError];
+        if (![parsed isKindOfClass:[NSArray class]]) {
+            if (out_error != NULL) {
+                *out_error = imageexplorer_copy_utf8(jsonError.localizedDescription ?: @"Invalid paths JSON");
+            }
+            return false;
+        }
+        NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+        for (id item in (NSArray *)parsed) {
+            if ([item isKindOfClass:[NSString class]] && ((NSString *)item).length > 0) {
+                [urls addObject:[NSURL fileURLWithPath:(NSString *)item]];
+            }
+        }
+        if (urls.count == 0) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"No valid files selected to share");
+            return false;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSWindow *window = NSApp.keyWindow ?: NSApp.mainWindow ?: NSApp.windows.firstObject;
+            NSView *contentView = window.contentView;
+            if (contentView == nil) return;
+            NSSharingServicePicker *picker = [[NSSharingServicePicker alloc] initWithItems:urls];
+            NSRect bounds = contentView.bounds;
+            NSRect anchorRect = NSMakeRect(NSMidX(bounds) - 1.0, NSMidY(bounds) - 1.0, 2.0, 2.0);
+            [picker showRelativeToRect:anchorRect ofView:contentView preferredEdge:NSRectEdgeMinY];
+        });
+        return true;
+    }
+}
+
+bool imageexplorer_download_ubiquitous_item(const char *path, char **out_error) {
+    @autoreleasepool {
+        if (path == NULL) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"Invalid path");
+            return false;
+        }
+        NSString *nsPath = [NSString stringWithUTF8String:path];
+        NSURL *url = [NSURL fileURLWithPath:nsPath];
+        NSError *error = nil;
+        BOOL ok = [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:url error:&error];
+        if (!ok && out_error != NULL) {
+            *out_error = imageexplorer_copy_utf8(error.localizedDescription ?: @"Failed to start iCloud download");
+        }
+        return ok;
+    }
+}
+
+bool imageexplorer_set_default_app_for_extension(const char *extension, const char *app_path, char **out_error) {
+    @autoreleasepool {
+        if (extension == NULL || app_path == NULL) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"Invalid extension or app path");
+            return false;
+        }
+        NSString *nsExt = [NSString stringWithUTF8String:extension];
+        NSString *nsAppPath = [NSString stringWithUTF8String:app_path];
+        NSBundle *bundle = [NSBundle bundleWithPath:nsAppPath];
+        NSString *bundleId = bundle.bundleIdentifier;
+        if (bundleId.length == 0) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"Application bundle identifier not found");
+            return false;
+        }
+        CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(
+            kUTTagClassFilenameExtension,
+            (__bridge CFStringRef)nsExt,
+            NULL
+        );
+        if (uti == NULL) {
+            if (out_error != NULL) *out_error = imageexplorer_copy_utf8(@"Unable to resolve content type for extension");
+            return false;
+        }
+        OSStatus status = LSSetDefaultRoleHandlerForContentType(
+            uti,
+            kLSRolesAll,
+            (__bridge CFStringRef)bundleId
+        );
+        CFRelease(uti);
+        if (status != noErr) {
+            if (out_error != NULL) {
+                *out_error = imageexplorer_copy_utf8([NSString stringWithFormat:@"LaunchServices error %d", (int)status]);
+            }
+            return false;
+        }
+        return true;
+    }
+}

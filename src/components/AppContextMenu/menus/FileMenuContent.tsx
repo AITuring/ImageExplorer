@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { openWithService } from "@/lib/openWith";
 import {
@@ -8,6 +9,7 @@ import {
 import { useClipboard } from "@/stores/clipboard";
 import { isCommandEnabled, runCommand } from "@/lib/commands";
 import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
+import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import { FileEntry, FileActions } from "@/types";
 import { SYSTEM_PATHS, SF_SYMBOLS } from "@/constants/paths";
@@ -32,6 +34,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
+  CloudDownload,
   Share,
   Terminal,
   Trash2,
@@ -128,6 +131,22 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
 
       {/* 打开方式子菜单 */}
       {!entry.is_dir && <LoadableOpenWithMenu entry={entry} />}
+
+      {isIcloudPlaceholderName(entry.name) && (
+        <MenuItem
+          sysIcon={{ type: "sfsymbol", value: "icloud.and.arrow.down" }}
+          fallbackIcon={CloudDownload}
+          label={t("context_menu.download_icloud")}
+          onClick={() => void invoke("download_icloud_item", { path: entry.path })}
+        />
+      )}
+
+      <MenuItem
+        sysIcon={{ type: "sfsymbol", value: "square.and.arrow.up" }}
+        fallbackIcon={Share}
+        label={t("context_menu.share")}
+        onClick={() => void invoke("share_files", { paths: targets.map((target) => target.path) })}
+      />
 
       {entry.is_dir && (
         <MenuItem

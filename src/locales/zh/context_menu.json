@@ -17,7 +17,7 @@
   "get_info_multi": "显示 {{count}} 项简介",
   "rotate_left": "向左旋转 90°",
   "rotate_right": "向右旋转 90°",
-  "share": "共享 (AirDrop)...",
+  "share": "共享...",
   "add_to_favorites": "添加到收藏夹",
   "remove_from_favorites": "从收藏夹移除",
   "remove_from_recent": "从最近位置移除",
@@ -53,5 +53,6 @@
   "batch_rename": "批量重命名...",
   "new_folder_with_selection": "用所选项目新建文件夹 ({{count}} 项)",
   "make_alias": "制作替身",
-  "delete_immediately": "立即删除..."
+  "delete_immediately": "立即删除...",
+  "download_icloud": "从 iCloud 下载"
 }
