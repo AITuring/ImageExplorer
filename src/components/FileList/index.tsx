@@ -92,6 +92,7 @@ import { useBatchExportDialog } from "@/stores/batchExportDialog";
 import { useExhibitLabelDialog } from "@/stores/exhibitLabelDialog";
 import { usePeopleClusterDialog } from "@/stores/peopleClusterDialog";
 import { useExifSyncDialog } from "@/stores/exifSyncDialog";
+import { toast } from "@/stores/toast";
 
 /** 列表视图固定行高 */
 const LIST_ITEM_HEIGHT = 32;
@@ -1584,7 +1585,7 @@ export function FileList({
       updates.push({ path, flag: "reject" });
     }
     void updatePhotoCullingStates(updates).then(() => {
-      alert(
+      toast.success(
         t("file_list.culling.auto_pick_best_done", {
           groups: plan.groupCount,
           best: plan.bestPaths.length,
@@ -1644,14 +1645,14 @@ export function FileList({
     if (photoPaths.length === 0) return;
     try {
       const count = await exportXmpSidecars(photoPaths);
-      alert(
-        count > 0
-          ? t("file_list.culling.export_xmp_done", { count })
-          : t("file_list.culling.export_xmp_empty")
-      );
+      if (count > 0) {
+        toast.success(t("file_list.culling.export_xmp_done", { count }));
+      } else {
+        toast.info(t("file_list.culling.export_xmp_empty"));
+      }
       if (count > 0) loadEntries(true);
     } catch (error) {
-      alert(t("file_list.error_operation", { error: String(error) }));
+      toast.error(t("file_list.error_operation", { error: String(error) }));
     }
   }, [entries, loadEntries, t]);
 
@@ -1671,7 +1672,7 @@ export function FileList({
         destDir: selectedDest,
       });
     } catch (error) {
-      alert(t("file_list.error_operation", { error: String(error) }));
+      toast.error(t("file_list.error_operation", { error: String(error) }));
     }
   }, [currentPath, filteredEntries, pairedCompanionsByPath, t]);
 

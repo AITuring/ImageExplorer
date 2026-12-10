@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/stores/toast";
 
 type RenameMode = "replace" | "regex" | "prefix" | "suffix" | "counter" | "template" | "case";
 type CasePreset = "lower" | "upper" | "title";
@@ -183,7 +184,7 @@ export function BatchRenameDialog({
       });
 
       if (result.failed > 0) {
-        alert(
+        toast.error(
           t("file_list.batch_rename_partial", {
             success: result.success,
             failed: result.failed,
@@ -197,7 +198,7 @@ export function BatchRenameDialog({
       onComplete();
       onOpenChange(false);
     } catch (e) {
-      alert(String(e));
+      toast.error(String(e));
     } finally {
       setIsRenaming(false);
     }

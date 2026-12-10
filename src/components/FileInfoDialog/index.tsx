@@ -14,6 +14,7 @@ import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
 import { invalidateCache } from "@/lib/entriesCache";
 import type { FileEntry } from "@/types";
 import { formatFileSize } from "@/utils/format";
+import { toast } from "@/stores/toast";
 
 interface DirectorySizeSummary {
   path: string;
@@ -269,7 +270,7 @@ export function FileInfoDialog() {
         notifyParentsUpdated(activeMultiEntries.map((item) => item.path));
       } catch (error) {
         console.error("Failed to batch toggle file lock:", error);
-        alert(t("file_info.lock_failed", { error: String(error) }));
+        toast.error(t("file_info.lock_failed", { error: String(error) }));
       } finally {
         setUpdatingLock(false);
       }
@@ -288,7 +289,7 @@ export function FileInfoDialog() {
       notifyParentsUpdated([details.path]);
     } catch (error) {
       console.error("Failed to toggle file lock:", error);
-      alert(t("file_info.lock_failed", { error: String(error) }));
+      toast.error(t("file_info.lock_failed", { error: String(error) }));
     } finally {
       setUpdatingLock(false);
     }

@@ -88,7 +88,8 @@
     }
   },
   "updates": {
-    "available": "ImageExplorer {{version}} is available. Download and install it now?"
+    "available": "ImageExplorer {{version}} is available. Download and install it now?",
+    "title": "Software Update"
   },
   "indexing": {
     "title": "Building File Index",

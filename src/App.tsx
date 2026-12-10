@@ -33,6 +33,9 @@ import { usePeopleClusterDialog } from "@/stores/peopleClusterDialog";
 import { useExifSyncDialog } from "@/stores/exifSyncDialog";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { ToastHost } from "@/components/ToastHost";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { confirmDialog } from "@/stores/confirmDialog";
 
 const TrashDialog = lazy(() =>
   import("@/components/TrashDialog").then((m) => ({ default: m.TrashDialog }))
@@ -169,7 +172,10 @@ function App() {
       try {
         const update = await check();
         if (!update || cancelled) return;
-        const accepted = window.confirm(`${t("updates.available", { version: update.version })}`);
+        const accepted = await confirmDialog({
+          title: t("updates.title"),
+          description: t("updates.available", { version: update.version }),
+        });
         if (!accepted || cancelled) return;
         await update.downloadAndInstall();
         if (!cancelled) await relaunch();
@@ -469,6 +475,8 @@ function App() {
       <OperationCenter />
       <OperationConflictDialog />
       <FileInfoDialog />
+      <ConfirmDialog />
+      <ToastHost />
       <LazyAppDialogs onNavigate={handleNavigate} />
 
       {isInitializing ? (

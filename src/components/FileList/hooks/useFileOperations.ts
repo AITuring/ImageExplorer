@@ -1,3 +1,4 @@
+import { toast } from "@/stores/toast";
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -107,7 +108,7 @@ export function useFileOperations({
       }
     } catch (error) {
       console.error("Failed to enqueue paste operation:", error);
-      alert(t("file_list.error_paste", { error: String(error) }));
+      toast.error(t("file_list.error_paste", { error: String(error) }));
     }
   }, [currentPath, t]);
 
@@ -125,7 +126,7 @@ export function useFileOperations({
       if (operationId) await clipboard.consumeCut(pending.changeCount);
     } catch (error) {
       console.error("Failed to enqueue move operation:", error);
-      alert(t("file_list.error_paste", { error: String(error) }));
+      toast.error(t("file_list.error_paste", { error: String(error) }));
     }
   }, [currentPath, t]);
 
@@ -139,7 +140,7 @@ export function useFileOperations({
         );
       } catch (error) {
         console.error("Failed to enqueue duplicate operation:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [currentPath, t]
@@ -153,7 +154,7 @@ export function useFileOperations({
         });
       } catch (error) {
         console.error("Failed to enqueue delete operation:", error);
-        alert(t("file_list.error_delete", { error: String(error) }));
+        toast.error(t("file_list.error_delete", { error: String(error) }));
       }
     },
     [t]
@@ -231,7 +232,7 @@ export function useFileOperations({
         await enqueueCompressOperation(entries.map((entry) => entry.path));
       } catch (error) {
         console.error("Failed to enqueue compression:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [t]
@@ -243,7 +244,7 @@ export function useFileOperations({
         await enqueueExtractOperation(entry.path);
       } catch (error) {
         console.error("Failed to enqueue extraction:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [t]
@@ -267,7 +268,7 @@ export function useFileOperations({
         onRefresh(true);
       } catch (error) {
         console.error("Failed to rotate image:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [currentPath, onRefresh, t]
@@ -280,7 +281,7 @@ export function useFileOperations({
         await invoke("share_files_native", { paths: entries.map((e) => e.path) });
       } catch (error) {
         console.error("Failed to share files:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [t]
@@ -357,7 +358,7 @@ export function useFileOperations({
         onNavigate(parentDir, normalized);
       } catch (error) {
         console.error("Failed to resolve original path:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [onNavigate, t]
@@ -375,7 +376,7 @@ export function useFileOperations({
         onRefreshRef.current(true);
       } catch (error) {
         console.error("Failed to update Finder tag:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [currentPath, t]
@@ -392,7 +393,7 @@ export function useFileOperations({
         void onRefresh();
       } catch (error) {
         console.error("Failed to enqueue copy operation:", error);
-        alert(t("file_list.error_operation", { error: String(error) }));
+        toast.error(t("file_list.error_operation", { error: String(error) }));
       }
     },
     [onRefresh, t]
@@ -437,7 +438,7 @@ export function useFileOperations({
           void onRefresh();
         } catch (error) {
           console.error("Failed to enqueue move operation:", error);
-          alert(t("file_list.error_rename", { error: String(error) }));
+          toast.error(t("file_list.error_rename", { error: String(error) }));
         }
       },
       [onRefresh, t]
