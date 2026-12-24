@@ -486,6 +486,48 @@ async fn export_xmp_sidecars(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn read_gallery_xmp_metadata(
+    path: String,
+) -> Result<xmp_sidecar::GalleryXmpMetadata, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(xmp_sidecar::read_gallery_xmp_sidecar(std::path::Path::new(
+            &path,
+        )))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn write_gallery_xmp_metadata(
+    paths: Vec<String>,
+    metadata: xmp_sidecar::GalleryXmpMetadata,
+) -> Result<usize, String> {
+    xmp_sidecar::validate_gallery_xmp(&metadata)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut written = 0usize;
+        let mut parents = std::collections::HashSet::new();
+        for raw_path in &paths {
+            let file_path = std::path::Path::new(raw_path);
+            if !file_path.is_file() {
+                continue;
+            }
+            xmp_sidecar::write_gallery_xmp_sidecar(file_path, &metadata)?;
+            written += 1;
+            if let Some(parent) = file_path.parent() {
+                parents.insert(parent.to_string_lossy().to_string());
+            }
+        }
+        for parent in parents {
+            cache::invalidate_dir_cache(&parent);
+        }
+        Ok(written)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// 搜索已索引的文件
 /// 优先使用 SQLite，回退到内存索引
 #[tauri::command]
@@ -1576,6 +1618,8 @@ pub fn run() {
             get_photo_culling_states,
             set_photo_culling_states,
             export_xmp_sidecars,
+            read_gallery_xmp_metadata,
+            write_gallery_xmp_metadata,
             photo_workflow::detect_photo_faces,
             photo_workflow::batch_export_photos,
             photo_workflow::plan_sd_ingest,
