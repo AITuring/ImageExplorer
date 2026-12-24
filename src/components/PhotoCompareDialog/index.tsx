@@ -21,7 +21,7 @@ import { FinderTagDots } from "@/components/FinderTagDots";
 import { SharpnessBadge } from "@/components/FileList/components/PhotoDetails";
 import { usePhotoMetadata } from "@/hooks/usePhotoMetadata";
 import { getPhotoMetadataSummary } from "@/lib/photoMetadata";
-import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
+import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel, hasFinderTag } from "@/lib/finderTags";
 import { DEFAULT_CULLING_STATE, type PhotoCullingState, type PhotoFlag } from "@/lib/photoCulling";
 import {
   buildFileThumbnailUrl,
@@ -460,7 +460,7 @@ const ComparePane = memo(function ComparePane({
             <div className="flex items-center gap-1">
               {FINDER_TAG_PRESETS.map((preset) => {
                 const active = hasFinderTag(entry.tags, preset.id);
-                const label = t(preset.labelKey);
+                const label = getFinderTagDisplayLabel(preset, t);
                 return (
                   <button
                     key={preset.id}

@@ -12,7 +12,7 @@ import { SharpnessBadge } from "./PhotoDetails";
 import { usePhotoMetadata } from "@/hooks/usePhotoMetadata";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import { preloadNeighborEntries } from "@/lib/imagePreload";
-import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
+import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel, hasFinderTag } from "@/lib/finderTags";
 import { extractHistogramFromImageElement, type PhotoHistogramData } from "@/lib/histogramAnalysis";
 import { DEFAULT_CULLING_STATE, type PhotoCullingState, type PhotoFlag } from "@/lib/photoCulling";
 import { makeNativeFileDragGestureHandlers } from "@/lib/nativeFileDragGesture";
@@ -188,7 +188,7 @@ const GalleryPreviewStage = memo(function GalleryPreviewStage({
             >
               {FINDER_TAG_PRESETS.map((preset, idx) => {
                 const active = hasFinderTag(entry.tags, preset.id);
-                const label = `${idx + 1}: ${t(preset.labelKey)}`;
+                const label = `${idx + 1}: ${getFinderTagDisplayLabel(preset, t)}`;
                 return (
                   <button
                     key={preset.id}

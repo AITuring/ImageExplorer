@@ -4503,4 +4503,92 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn linked_arw_jpg_xmp_rename_undo_and_redo_preserve_all_companions() {
+        let root = test_root("linked-group-rename");
+        fs::create_dir_all(&root).expect("create sandbox root");
+
+        let exts = ["ARW", "JPG", "HIF", "xmp"];
+        let mut pairs = Vec::new();
+        for ext in exts {
+            let orig = root.join(format!("DSC0001.{ext}"));
+            let renamed = root.join(format!("bronze_vessel.{ext}"));
+            fs::write(&orig, format!("bytes:{ext}")).expect("seed companion");
+            fs::rename(&orig, &renamed).expect("rename companion");
+            let identity = source_identity(&renamed).expect("capture companion identity");
+            pairs.push((orig, renamed, identity, ext));
+        }
+
+        // Undo linked rename across the entire ARW+JPG+HIF+.xmp group.
+        for (orig, renamed, identity, ext) in &pairs {
+            undo_rename(
+                &orig.to_string_lossy(),
+                &renamed.to_string_lossy(),
+                Some(identity),
+            )
+            .expect("undo companion rename");
+            assert!(orig.exists(), "original .{ext} should be restored");
+            assert!(!renamed.exists(), "renamed .{ext} should be removed");
+            assert_eq!(
+                fs::read_to_string(orig).expect("read restored companion"),
+                format!("bytes:{ext}")
+            );
+        }
+
+        // Redo linked rename across the entire group.
+        for (orig, renamed, _, ext) in &pairs {
+            fs::rename(orig, renamed).expect("redo companion rename");
+            assert!(renamed.exists(), "redone .{ext} should exist");
+            assert!(!orig.exists(), "old .{ext} should not remain");
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn linked_group_move_merge_and_batch_delete_leave_zero_orphan_sidecars() {
+        let root = test_root("linked-group-move-delete");
+        let src = root.join("selects");
+        let dst = root.join("archive");
+        fs::create_dir_all(&src).expect("create src");
+        fs::create_dir_all(&dst).expect("create dst");
+
+        fs::write(dst.join("existing.ARW"), b"keep-existing").expect("seed existing dst");
+        for idx in 1..=20 {
+            for ext in ["ARW", "JPG", "xmp"] {
+                fs::write(src.join(format!("DSC{idx:04}.{ext}")), b"frame")
+                    .expect("seed group file");
+            }
+        }
+
+        // Move-merge all 20 ARW+JPG+.xmp groups into archive without overwriting existing files.
+        super::merge_directory_into(&src, &dst, true).expect("move-merge groups");
+        assert!(dst.join("existing.ARW").exists());
+        assert!(
+            !src.exists(),
+            "source directory should be removed with zero leftover companions after move-merge"
+        );
+
+        // Linked batch delete of all 20 groups (60 files) leaves only existing.ARW.
+        for idx in 1..=20 {
+            for ext in ["ARW", "JPG", "xmp"] {
+                super::remove_path_if_exists(&dst.join(format!("DSC{idx:04}.{ext}")))
+                    .expect("delete linked companion");
+            }
+        }
+        let remaining: Vec<String> = fs::read_dir(&dst)
+            .expect("read dst dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(remaining, vec!["existing.ARW".to_string()]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

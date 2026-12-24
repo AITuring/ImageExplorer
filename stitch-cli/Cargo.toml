@@ -1,0 +1,9 @@
+[package]
+name = "stitch-cli"
+version = "0.1.0"
+edition = "2021"
+description = "16-bit multi-layer PSD/PSB stitching CLI prototype for ImageExplorer (Phase 3.1)"
+
+[dependencies]
+# Intentionally zero external crates for the MVP binary PSD/PSB writer & NDJSON CLI
+# so it builds cleanly offline and links cleanly with OpenCV/PyO3 in subsequent iterations.

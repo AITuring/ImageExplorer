@@ -55,5 +55,6 @@
   "make_alias": "Make Alias",
   "delete_immediately": "Delete Immediately...",
   "download_icloud": "Download from iCloud",
-  "open_in_raw_editor": "Open in RAW Editor"
+  "open_in_raw_editor": "Open in RAW Editor",
+  "stitch_to_psd_psb": "Stitch to 16-bit PSD/PSB"
 }

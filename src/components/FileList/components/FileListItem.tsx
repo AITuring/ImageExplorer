@@ -38,6 +38,9 @@ interface FileListItemProps {
   columnWidths?: ListColumnWidths;
   columnVisibility?: ListColumnVisibility;
   pairedBadge?: string | null;
+  isPairExpanded?: boolean;
+  onTogglePairExpand?: (entry: FileEntry) => void;
+  isExpandedGroupMember?: boolean;
   cullingState?: PhotoCullingState;
   depth?: number;
   canExpand?: boolean;
@@ -68,6 +71,9 @@ export const FileListItem = memo(function FileListItem({
   columnWidths,
   columnVisibility,
   pairedBadge,
+  isPairExpanded = false,
+  onTogglePairExpand,
+  isExpandedGroupMember = false,
   cullingState: cullingStateProp,
   depth = 0,
   canExpand = false,
@@ -119,7 +125,11 @@ export const FileListItem = memo(function FileListItem({
     >
       <div
         className="flex min-w-0 flex-1 items-center gap-2"
-        style={depth > 0 ? { paddingLeft: `${depth * 18}px` } : undefined}
+        style={
+          depth > 0 || isExpandedGroupMember
+            ? { paddingLeft: `${(depth + (isExpandedGroupMember ? 1 : 0)) * 18}px` }
+            : undefined
+        }
       >
         {canExpand ? (
           <button
@@ -186,11 +196,37 @@ export const FileListItem = memo(function FileListItem({
             {entry.name}
           </span>
         )}
-        {!isEditing && pairedBadge && (
-          <span className="bg-primary/10 text-primary shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium">
-            {pairedBadge}
-          </span>
-        )}
+        {!isEditing &&
+          pairedBadge &&
+          (onTogglePairExpand ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-expanded={isPairExpanded}
+              title={
+                isPairExpanded
+                  ? t("file_list.collapse_group_hint")
+                  : t("file_list.expand_group_hint")
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePairExpand(entry);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="bg-primary/10 text-primary hover:bg-primary/20 inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors"
+            >
+              {isPairExpanded ? (
+                <ChevronDown className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{pairedBadge}</span>
+            </button>
+          ) : (
+            <span className="bg-primary/10 text-primary shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium">
+              {pairedBadge}
+            </span>
+          ))}
         {!isEditing && cullingState?.flag === "pick" && (
           <span
             className="inline-flex shrink-0 items-center rounded bg-emerald-500/15 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"

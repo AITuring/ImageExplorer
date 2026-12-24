@@ -235,7 +235,10 @@
     "green": "绿色",
     "blue": "蓝色",
     "purple": "紫色",
-    "gray": "灰色"
+    "gray": "灰色",
+    "museum_red": "废片",
+    "museum_yellow": "待拼接/去反光",
+    "museum_green": "可入库成品"
   },
   "storage_analyzer": {
     "title": "空间占用与重复文件分析",

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileEntry } from "@/types";
+import { GalleryXmpSection } from "./GalleryXmpSection";
 import { formatDate, formatFileSize } from "@/utils/format";
 import {
   formatAperture,
@@ -87,6 +88,7 @@ export function PhotoInspector({
           </section>
         );
       })}
+      <GalleryXmpSection entry={entry} />
       {hasGps && (
         <section className="border-border/50 bg-secondary/20 overflow-hidden rounded-lg border">
           <div className="space-y-2 p-3">

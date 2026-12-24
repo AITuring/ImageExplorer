@@ -235,7 +235,10 @@
     "green": "Green",
     "blue": "Blue",
     "purple": "Purple",
-    "gray": "Gray"
+    "gray": "Gray",
+    "museum_red": "Reject",
+    "museum_yellow": "Stitch / De-glare",
+    "museum_green": "Archive Ready"
   },
   "storage_analyzer": {
     "title": "Storage & Duplicate Analyzer",

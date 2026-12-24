@@ -1,6 +1,6 @@
 import { SharpnessBadge } from "./PhotoDetails";
 import { memo, useEffect, useRef } from "react";
-import { Check, Star, XCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Star, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { FileEntry } from "@/types/index";
 import type { PhotoCullingState } from "@/lib/photoCulling";
@@ -40,6 +40,9 @@ interface FileGridItemProps {
   photoAnalysisEnabled?: boolean;
   iconSize?: number;
   pairedBadge?: string | null;
+  isPairExpanded?: boolean;
+  onTogglePairExpand?: (entry: FileEntry) => void;
+  isExpandedGroupMember?: boolean;
   cullingState?: PhotoCullingState;
   isScrolling?: boolean;
   isInViewport?: boolean;
@@ -67,6 +70,9 @@ export const FileGridItem = memo(function FileGridItem({
   photoAnalysisEnabled = false,
   iconSize = 160,
   pairedBadge = null,
+  isPairExpanded = false,
+  onTogglePairExpand,
+  isExpandedGroupMember = false,
   cullingState: cullingStateProp,
   isScrolling = false,
   isInViewport = true,
@@ -124,8 +130,8 @@ export const FileGridItem = memo(function FileGridItem({
           ? "bg-accent/80 ring-primary/20 ring-1"
           : "hover:bg-accent/60 hover:ring-border/60 ring-1 ring-transparent"
       } ${isFocused ? "outline-primary outline outline-1 outline-offset-[-1px]" : ""} ${
-        cullingState?.flag === "reject" ? "opacity-55" : ""
-      }`}
+        isExpandedGroupMember ? "border-primary/40 bg-primary/[0.03] border border-dashed" : ""
+      } ${cullingState?.flag === "reject" ? "opacity-55" : ""}`}
       style={!isSelected && photoGroupColor ? { backgroundColor: photoGroupColor } : undefined}
       onClick={(e) => {
         if (onItemClick) onItemClick(entry, index, e);
@@ -150,11 +156,36 @@ export const FileGridItem = memo(function FileGridItem({
             entry.is_dir ? "h-16 w-16 text-blue-500" : "text-muted-foreground h-16 w-16"
           }
         />
-        {pairedBadge && (
-          <span className="bg-background/85 text-foreground border-border/60 pointer-events-none absolute top-1 right-1 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm">
-            {pairedBadge}
-          </span>
-        )}
+        {pairedBadge &&
+          (onTogglePairExpand ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-expanded={isPairExpanded}
+              title={
+                isPairExpanded
+                  ? t("file_list.collapse_group_hint")
+                  : t("file_list.expand_group_hint")
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePairExpand(entry);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="bg-background/90 text-foreground border-border/60 hover:bg-primary/15 hover:text-primary hover:border-primary/40 absolute top-1 right-1 z-10 inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm transition-colors"
+            >
+              {isPairExpanded ? (
+                <ChevronDown className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{pairedBadge}</span>
+            </button>
+          ) : (
+            <span className="bg-background/85 text-foreground border-border/60 pointer-events-none absolute top-1 right-1 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm">
+              {pairedBadge}
+            </span>
+          ))}
         {cullingState?.flag === "pick" && (
           <span
             className="pointer-events-none absolute top-1 left-1 inline-flex items-center rounded bg-emerald-600/90 p-0.5 text-white shadow-sm"

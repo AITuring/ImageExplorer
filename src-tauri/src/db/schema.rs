@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-const CURRENT_SCHEMA_VERSION: i64 = 6;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 /// 初始化数据库 schema
 pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -137,6 +137,43 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
                 "#,
             )?;
             record_migration(conn, 6)?;
+        }
+
+        if version < 7 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS gallery_draft_batches (
+                    batch_id TEXT PRIMARY KEY NOT NULL,
+                    action TEXT NOT NULL,
+                    artifact_id TEXT,
+                    target_base_url TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    draft_response_json TEXT,
+                    last_error TEXT,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_gallery_draft_batches_updated
+                    ON gallery_draft_batches(updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS gallery_draft_batch_items (
+                    batch_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    file_path TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    r2_object_key TEXT,
+                    public_url TEXT,
+                    xmp_json TEXT NOT NULL,
+                    last_error TEXT,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (batch_id, position),
+                    FOREIGN KEY (batch_id) REFERENCES gallery_draft_batches(batch_id) ON DELETE CASCADE
+                );
+                "#,
+            )?;
+            record_migration(conn, 7)?;
         }
     }
 

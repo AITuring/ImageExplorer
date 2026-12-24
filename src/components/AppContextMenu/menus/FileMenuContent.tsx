@@ -9,10 +9,11 @@ import {
 import { useClipboard } from "@/stores/clipboard";
 import { toast } from "@/stores/toast";
 import { isCommandEnabled, runCommand } from "@/lib/commands";
-import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
+import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel, hasFinderTag } from "@/lib/finderTags";
 import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import { filterRawEditorPaths } from "@/lib/rawEditor";
+import { filterStitchablePaths } from "@/lib/stitchBridge";
 import { FileEntry, FileActions } from "@/types";
 import { SYSTEM_PATHS, SF_SYMBOLS } from "@/constants/paths";
 import { MenuItem } from "../MenuItem";
@@ -24,6 +25,7 @@ import {
   Camera,
   Clipboard,
   Columns2,
+  Layers,
   Copy,
   FolderPlus,
   ImageDown,
@@ -307,6 +309,24 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
           );
         })()}
 
+      {targets.length >= 2 &&
+        actions.onStitchFrames &&
+        (() => {
+          const stitchable = filterStitchablePaths(
+            targets.filter((item) => !item.is_dir).map((item) => item.path)
+          );
+          if (stitchable.length < 2) return null;
+          const stitchSet = new Set(stitchable);
+          const stitchEntries = targets.filter((item) => !item.is_dir && stitchSet.has(item.path));
+          return (
+            <MenuItem
+              fallbackIcon={Layers}
+              label={t("context_menu.stitch_to_psd_psb")}
+              onClick={() => actions.onStitchFrames?.(stitchEntries)}
+            />
+          );
+        })()}
+
       {targets.length >= 1 &&
         actions.onBatchExport &&
         (() => {
@@ -499,7 +519,7 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
             <div className="flex items-center gap-1.5">
               {FINDER_TAG_PRESETS.map((preset) => {
                 const isActive = targets.every((item) => hasFinderTag(item.tags, preset.id));
-                const label = t(preset.labelKey);
+                const label = getFinderTagDisplayLabel(preset, t);
                 return (
                   <button
                     key={preset.id}
