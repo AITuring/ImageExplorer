@@ -73,12 +73,7 @@ export type FileOperationKind =
 export type FileOperationStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type FileOperationConflictPolicy = "keep_both" | "replace" | "skip" | "merge";
 export type FileOperationUndoStatus =
-  | "none"
-  | "available"
-  | "queued"
-  | "running"
-  | "completed"
-  | "failed";
+  "none" | "available" | "queued" | "running" | "completed" | "failed";
 
 export type FileOperationErrorCode =
   | "conflict"
@@ -204,6 +199,7 @@ export interface FileActions {
   onShowOriginal?: (entry: FileEntry) => void;
   onToggleTag?: (entries: FileEntry[], tag: string) => void;
   onCompare?: (entries: FileEntry[]) => void;
+  onStitchFrames?: (entries: FileEntry[]) => void;
   onBatchExport?: (entries: FileEntry[]) => void;
   onExhibitLabelMode?: (entries: FileEntry[]) => void;
   onPeopleClusterMode?: (entries: FileEntry[]) => void;

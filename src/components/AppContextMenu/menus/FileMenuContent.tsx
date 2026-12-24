@@ -13,6 +13,7 @@ import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel, hasFinderTag } from "@/li
 import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import { filterRawEditorPaths } from "@/lib/rawEditor";
+import { filterStitchablePaths } from "@/lib/stitchBridge";
 import { FileEntry, FileActions } from "@/types";
 import { SYSTEM_PATHS, SF_SYMBOLS } from "@/constants/paths";
 import { MenuItem } from "../MenuItem";
@@ -24,6 +25,7 @@ import {
   Camera,
   Clipboard,
   Columns2,
+  Layers,
   Copy,
   FolderPlus,
   ImageDown,
@@ -303,6 +305,24 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
               fallbackIcon={Columns2}
               label={t("context_menu.compare_photos")}
               onClick={() => actions.onCompare?.(photos.slice(0, 4))}
+            />
+          );
+        })()}
+
+      {targets.length >= 2 &&
+        actions.onStitchFrames &&
+        (() => {
+          const stitchable = filterStitchablePaths(
+            targets.filter((item) => !item.is_dir).map((item) => item.path)
+          );
+          if (stitchable.length < 2) return null;
+          const stitchSet = new Set(stitchable);
+          const stitchEntries = targets.filter((item) => !item.is_dir && stitchSet.has(item.path));
+          return (
+            <MenuItem
+              fallbackIcon={Layers}
+              label={t("context_menu.stitch_to_psd_psb")}
+              onClick={() => actions.onStitchFrames?.(stitchEntries)}
             />
           );
         })()}

@@ -19,6 +19,7 @@ import { useTabs } from "@/hooks/useTabs";
 import { useSetting } from "@/hooks/useSetting";
 import { SMART_FOLDER_PREFIX } from "@/constants/config";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentKeyboardCommandScope } from "@/lib/keyboardShortcuts";
@@ -33,6 +34,12 @@ import { useMarqueeSelection } from "./hooks/useMarqueeSelection";
 import { useQuickLook } from "./hooks/useQuickLook";
 import { usePhotoAnalysis } from "@/hooks/usePhotoAnalysis";
 import { FolderSharpnessPanel } from "@/components/FolderSharpnessPanel";
+import { StitchProgressBanner } from "./components/StitchProgressBanner";
+import {
+  filterStitchablePaths,
+  suggestStitchOutputPath,
+  type StitchProgressEvent,
+} from "@/lib/stitchBridge";
 import { getLatestSharpnessMap, useVisibleSharpness } from "@/hooks/useVisibleSharpness";
 import { getPhotoGroupColor, isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import {
@@ -314,9 +321,7 @@ export function FileList({
   }, [entries, folderFilter.foldSequences, expandedPairGroups, sequenceMetadataTick]);
   const pairedCompanionsByPath = useMemo(
     () =>
-      isStackingActive
-        ? pairingPreview.companionsByPrimaryPath
-        : new Map<string, FileEntry[]>(),
+      isStackingActive ? pairingPreview.companionsByPrimaryPath : new Map<string, FileEntry[]>(),
     [isStackingActive, pairingPreview.companionsByPrimaryPath]
   );
   const pairedBadgesByPath = useMemo(
@@ -324,10 +329,7 @@ export function FileList({
     [isStackingActive, pairingPreview.badgesByPrimaryPath]
   );
   const expandedMemberPrimaryPath = useMemo(
-    () =>
-      isStackingActive
-        ? pairingPreview.expandedMemberPrimaryPath
-        : new Map<string, string>(),
+    () => (isStackingActive ? pairingPreview.expandedMemberPrimaryPath : new Map<string, string>()),
     [isStackingActive, pairingPreview.expandedMemberPrimaryPath]
   );
   const displayBaseEntries = isStackingActive ? pairingPreview.entries : entries;
@@ -335,6 +337,8 @@ export function FileList({
   const viewportPriorityPathsRef = useRef<string[]>([]);
   const [quickLookOpenFlag, setQuickLookOpenFlag] = useState(false);
   const [contextMenuTarget, setContextMenuTarget] = useState<FileEntry | null>(null);
+  const [stitchJob, setStitchJob] = useState<StitchProgressEvent | null>(null);
+  const [stitchOutputName, setStitchOutputName] = useState("");
 
   const hasSharpnessFilterActive = folderFilter.sharpness !== "all";
   const hasCullingFilterActive = folderFilter.flag !== "all" || folderFilter.minRating > 0;
@@ -1493,6 +1497,75 @@ export function FileList({
   );
 
   // 文件操作对象
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<StitchProgressEvent>("stitch:progress", (event) => {
+      if (disposed) return;
+      setStitchJob(event.payload);
+      if (event.payload.stage === "completed") {
+        toast.success(
+          event.payload.outputPath
+            ? `拼接完成：${event.payload.outputPath.split(/[\\/]/).pop() ?? ""}`
+            : "拼接完成"
+        );
+        void loadEntries(false);
+      } else if (event.payload.stage === "failed") {
+        toast.error(event.payload.error ?? event.payload.message);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadEntries]);
+
+  const handleStitchFrames = useCallback(async (entriesToStitch: FileEntry[]) => {
+    const inputPaths = filterStitchablePaths(
+      entriesToStitch.filter((item) => !item.is_dir).map((item) => item.path)
+    );
+    if (inputPaths.length < 2) return;
+    const outputPath = suggestStitchOutputPath(inputPaths, { preferPsb: false });
+    const fileName = outputPath.split(/[\\/]/).pop() ?? "aligned.psd";
+    setStitchOutputName(fileName);
+    setStitchJob({
+      stage: "queued",
+      percent: 0,
+      message: "正在启动 stitch-cli...",
+      outputPath,
+    });
+    try {
+      const result = await invoke<StitchProgressEvent>("start_stitch_job", {
+        request: {
+          inputPaths,
+          outputPath,
+          mode: "homography",
+          bitDepth: 16,
+          outputFormat: "auto-psd",
+        },
+      });
+      setStitchJob(result);
+    } catch (error) {
+      const message = String(error);
+      setStitchJob({
+        stage: "failed",
+        percent: 0,
+        message,
+        outputPath,
+        error: message,
+      });
+      toast.error(message);
+    }
+  }, []);
+
+  const handleCancelStitchJob = useCallback((jobId: string) => {
+    void invoke("cancel_stitch_job", { jobId });
+  }, []);
+
   const fileActions: FileActions = useMemo(
     () => ({
       onOpen: handleOpen,
@@ -1510,6 +1583,7 @@ export function FileList({
       onShowOriginal: handleShowOriginal,
       onToggleTag: handleToggleTag,
       onCompare: (entriesToCompare) => setCompareEntries(entriesToCompare),
+      onStitchFrames: (entriesToStitch) => void handleStitchFrames(entriesToStitch),
       onBatchExport: (photos) =>
         openBatchExport(photos, operationPath.startsWith(SMART_FOLDER_PREFIX) ? "" : operationPath),
       onExhibitLabelMode: (targets) => {
@@ -1585,6 +1659,7 @@ export function FileList({
       handleToggleTag,
       isFavorite,
       openBatchExport,
+      handleStitchFrames,
       openExhibitLabel,
       openExifSync,
       openPeopleCluster,
@@ -1845,10 +1920,7 @@ export function FileList({
 
               // Resolve paired companion (e.g. JPG stacked under ARW) to its visible primary entry.
               let targetPath = entry.path;
-              if (
-                isStackingActive &&
-                !sortedEntries.some((item) => item.path === targetPath)
-              ) {
+              if (isStackingActive && !sortedEntries.some((item) => item.path === targetPath)) {
                 for (const [primaryPath, companions] of pairedCompanionsByPath) {
                   if (companions.some((companion) => companion.path === entry.path)) {
                     targetPath = primaryPath;
@@ -2291,19 +2363,19 @@ export function FileList({
       {!useNativeQuickLook && quickLookEntry && (
         <Suspense fallback={null}>
           <QuickLook
-          entry={quickLookEntry}
-          entries={sortedEntries}
-          entryAnalysis={quickLookEntry ? photoAnalysis.get(quickLookEntry.path) : undefined}
-          cullingState={quickLookCullingState}
-          autoAdvance={cullAutoAdvance}
-          onClose={handleCloseQuickLook}
-          onToggleTag={handleQuickLookToggleTag}
-          onSetRating={handleSetRating}
-          onSetFlag={handleSetFlag}
-          onDelete={handleQuickLookDelete}
-          onExtract={handleQuickLookExtract}
-          onNavigate={handleQuickLookNavigate}
-        />
+            entry={quickLookEntry}
+            entries={sortedEntries}
+            entryAnalysis={quickLookEntry ? photoAnalysis.get(quickLookEntry.path) : undefined}
+            cullingState={quickLookCullingState}
+            autoAdvance={cullAutoAdvance}
+            onClose={handleCloseQuickLook}
+            onToggleTag={handleQuickLookToggleTag}
+            onSetRating={handleSetRating}
+            onSetFlag={handleSetFlag}
+            onDelete={handleQuickLookDelete}
+            onExtract={handleQuickLookExtract}
+            onNavigate={handleQuickLookNavigate}
+          />
         </Suspense>
       )}
 
@@ -2333,6 +2405,12 @@ export function FileList({
           />
         </Suspense>
       )}
+      <StitchProgressBanner
+        job={stitchJob}
+        outputFileName={stitchOutputName}
+        onCancel={handleCancelStitchJob}
+        onDismiss={() => setStitchJob(null)}
+      />
     </>
   );
 }
