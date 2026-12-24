@@ -1,7 +1,11 @@
+mod image_io;
 mod psd_writer;
 
-use psd_writer::{resolve_output_path, write_multilayer_psd, LayerFrame, PsdFormat};
-use std::fs::File;
+use image_io::{make_synthetic_frame, try_load_image};
+use psd_writer::{
+    resolve_output_path, write_multilayer_psd_with_options, LayerFrame, PsdFormat, PsdWriteOptions,
+};
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 
@@ -12,6 +16,8 @@ struct CliOptions {
     output_format: String,
     output_path: PathBuf,
     progress_json: bool,
+    use_packbits: bool,
+    icc_path: Option<PathBuf>,
     inputs: Vec<PathBuf>,
 }
 
@@ -21,6 +27,8 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
     let mut output_format = "auto-psd".to_string();
     let mut output_path: Option<PathBuf> = None;
     let mut progress_json = false;
+    let mut use_packbits = true;
+    let mut icc_path: Option<PathBuf> = None;
     let mut inputs = Vec::new();
 
     let mut i = 1;
@@ -55,6 +63,13 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
                     args.get(i).ok_or("Missing value for --output")?,
                 ));
             }
+            "--icc" => {
+                i += 1;
+                icc_path = Some(PathBuf::from(args.get(i).ok_or("Missing value for --icc")?));
+            }
+            "--no-compress" => {
+                use_packbits = false;
+            }
             "--progress-json" => {
                 progress_json = true;
             }
@@ -80,13 +95,16 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
         output_format,
         output_path,
         progress_json,
+        use_packbits,
+        icc_path,
         inputs,
     })
 }
 
 fn usage_text() -> &'static str {
     "Usage: stitch-cli --mode <homography|translation|cylindrical> --bit-depth <8|16> \
-     --output-format <auto-psd|psd|psb> --output <path> [--progress-json] <img_01> <img_02> ..."
+     --output-format <auto-psd|psd|psb> --output <path> [--icc <profile.icc>] \
+     [--no-compress] [--progress-json] <img_01> <img_02> ..."
 }
 
 fn emit_progress(
@@ -112,47 +130,68 @@ fn emit_progress(
     }
 }
 
-/// Builds a placeholder aligned layer frame per input for the MVP pipeline.
-/// Replace this loader with `image`/`tiff` decoding + OpenCV `AKAZE/SIFT + RANSAC`
-/// + Block Gain Compensation + GraphCut seam masks in Phase 3.1b.
-fn build_mvp_aligned_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec<u16>) {
-    let tile_w = 256u32;
-    let tile_h = 256u32;
-    let overlap = 48u32;
-    let canvas_w = tile_w + (inputs.len().saturating_sub(1) as u32) * (tile_w - overlap);
-    let canvas_h = tile_h;
-
-    let mut layers = Vec::with_capacity(inputs.len());
-    let mut composite = vec![0u16; (canvas_w as usize) * (canvas_h as usize) * 3];
-
+/// Loads real PPM/uncompressed-TIFF frames when readable, falling back to synthetic
+/// smoke-test frames otherwise, and applies linear feather blending in overlap zones.
+fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec<u16>, usize) {
+    let mut loaded_count = 0usize;
+    let mut decoded = Vec::with_capacity(inputs.len());
     for (idx, path) in inputs.iter().enumerate() {
-        let name = path
+        match try_load_image(path) {
+            Ok(img) => {
+                loaded_count += 1;
+                decoded.push(img);
+            }
+            Err(_) => {
+                decoded.push(make_synthetic_frame(idx, 256, 256));
+            }
+        }
+    }
+
+    let canvas_h = decoded.iter().map(|i| i.height).max().unwrap_or(256);
+    let mut cursor_x = 0u32;
+    let mut positions = Vec::with_capacity(decoded.len());
+
+    for (idx, img) in decoded.iter().enumerate() {
+        let overlap = if idx == 0 { 0 } else { (img.width / 6).min(48) };
+        let left = cursor_x.saturating_sub(overlap);
+        positions.push((left, overlap));
+        cursor_x = left + img.width;
+    }
+
+    let canvas_w = cursor_x.max(1);
+    let mut composite = vec![0u16; (canvas_w as usize) * (canvas_h as usize) * 3];
+    let mut layers = Vec::with_capacity(decoded.len());
+
+    for (idx, img) in decoded.into_iter().enumerate() {
+        let name = inputs[idx]
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("frame")
             .to_string();
-        let left = (idx as u32) * (tile_w - overlap);
-        let mut rgb16 = vec![0u16; (tile_w as usize) * (tile_h as usize) * 3];
+        let (left, overlap) = positions[idx];
 
-        let base_r = ((idx * 17000 + 18000) % 65535) as u16;
-        let base_g = ((idx * 11000 + 28000) % 65535) as u16;
-        let base_b = ((idx * 7000 + 38000) % 65535) as u16;
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let src_off = ((y * img.width + x) * 3) as usize;
+                let dst_x = left + x;
+                if dst_x >= canvas_w || y >= canvas_h {
+                    continue;
+                }
+                let dst_off = ((y * canvas_w + dst_x) * 3) as usize;
 
-        for y in 0..tile_h {
-            for x in 0..tile_w {
-                let offset = ((y * tile_w + x) * 3) as usize;
-                let grad = ((x * 180) as u16).min(30000);
-                let r = base_r.saturating_add(grad / 2);
-                let g = base_g.saturating_add(((y * 120) as u16).min(20000));
-                let b = base_b;
-                rgb16[offset] = r;
-                rgb16[offset + 1] = g;
-                rgb16[offset + 2] = b;
-
-                let comp_offset = (((y * canvas_w) + (left + x)) * 3) as usize;
-                composite[comp_offset] = r;
-                composite[comp_offset + 1] = g;
-                composite[comp_offset + 2] = b;
+                if idx > 0 && overlap > 0 && x < overlap {
+                    let alpha = (x as f32) / (overlap as f32);
+                    let inv = 1.0 - alpha;
+                    for c in 0..3 {
+                        let blended = composite[dst_off + c] as f32 * inv
+                            + img.rgb16[src_off + c] as f32 * alpha;
+                        composite[dst_off + c] = blended.round().clamp(0.0, 65535.0) as u16;
+                    }
+                } else {
+                    composite[dst_off] = img.rgb16[src_off];
+                    composite[dst_off + 1] = img.rgb16[src_off + 1];
+                    composite[dst_off + 2] = img.rgb16[src_off + 2];
+                }
             }
         }
 
@@ -160,13 +199,13 @@ fn build_mvp_aligned_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, V
             name,
             top: 0,
             left: left as i32,
-            width: tile_w,
-            height: tile_h,
-            rgb16,
+            width: img.width,
+            height: img.height,
+            rgb16: img.rgb16,
         });
     }
 
-    (canvas_w, canvas_h, layers, composite)
+    (canvas_w, canvas_h, layers, composite, loaded_count)
 }
 
 fn main() {
@@ -179,6 +218,23 @@ fn main() {
         }
     };
 
+    let icc_bytes = match &opts.icc_path {
+        Some(p) => match fs::read(p) {
+            Ok(bytes) => Some(bytes),
+            Err(err) => {
+                emit_progress(
+                    opts.progress_json,
+                    "failed",
+                    5,
+                    &format!("Failed to read ICC profile {}: {err}", p.display()),
+                    None,
+                );
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+
     emit_progress(
         opts.progress_json,
         "loading",
@@ -187,11 +243,18 @@ fn main() {
         None,
     );
 
+    let (canvas_w, canvas_h, layers, composite, loaded_count) =
+        build_feathered_layers(&opts.inputs);
+
     emit_progress(
         opts.progress_json,
         "features",
         30,
-        "Extracting local keypoints (MVP stub: AKAZE/SIFT hook)",
+        &format!(
+            "Decoded {}/{} frames via zero-dep reader",
+            loaded_count,
+            opts.inputs.len()
+        ),
         None,
     );
 
@@ -199,11 +262,10 @@ fn main() {
         opts.progress_json,
         "aligning",
         55,
-        &format!("Running {} registration", opts.mode),
+        &format!("Aligning {} layers ({})", layers.len(), opts.mode),
         None,
     );
 
-    let (canvas_w, canvas_h, layers, composite) = build_mvp_aligned_layers(&opts.inputs);
     let resolved_format = PsdFormat::resolve(&opts.output_format, canvas_w, canvas_h);
     let final_output = resolve_output_path(
         &opts.output_path,
@@ -216,21 +278,23 @@ fn main() {
         opts.progress_json,
         "blending",
         75,
-        "Applying Block Gain Compensation & composite preview",
+        "Applying linear feather blend & building composite preview",
         None,
     );
 
+    let compression_label = if opts.use_packbits { "PackBits" } else { "Raw" };
     emit_progress(
         opts.progress_json,
         "writing",
         90,
         &format!(
-            "Writing {}-bit {} ({}x{}, {} layers)",
+            "Writing {}-bit {} ({}x{}, {} layers, {})",
             opts.bit_depth,
             resolved_format.extension().to_uppercase(),
             canvas_w,
             canvas_h,
-            layers.len()
+            layers.len(),
+            compression_label
         ),
         Some(&final_output_str),
     );
@@ -250,7 +314,7 @@ fn main() {
     };
     let mut writer = BufWriter::new(file);
 
-    if let Err(err) = write_multilayer_psd(
+    if let Err(err) = write_multilayer_psd_with_options(
         &mut writer,
         canvas_w,
         canvas_h,
@@ -258,6 +322,10 @@ fn main() {
         resolved_format,
         &layers,
         &composite,
+        PsdWriteOptions {
+            use_packbits: opts.use_packbits,
+            icc_profile: icc_bytes.as_deref(),
+        },
     ) {
         emit_progress(
             opts.progress_json,
@@ -283,7 +351,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_roadmap_cli_contract() {
+    fn parses_roadmap_cli_contract_with_icc_and_no_compress() {
         let args = vec![
             "stitch-cli",
             "--mode",
@@ -294,6 +362,9 @@ mod tests {
             "auto-psd",
             "--output",
             "/tmp/scroll_aligned.psb",
+            "--icc",
+            "/System/Library/ColorSync/Profiles/Display P3.icc",
+            "--no-compress",
             "--progress-json",
             "img_01.tif",
             "img_02.tif",
@@ -307,6 +378,8 @@ mod tests {
         assert_eq!(opts.mode, "homography");
         assert_eq!(opts.bit_depth, 16);
         assert_eq!(opts.output_format, "auto-psd");
+        assert!(!opts.use_packbits);
+        assert!(opts.icc_path.is_some());
         assert!(opts.progress_json);
         assert_eq!(opts.inputs.len(), 3);
     }

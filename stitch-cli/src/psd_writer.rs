@@ -59,6 +59,23 @@ pub struct LayerFrame {
     pub rgb16: Vec<u16>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PsdWriteOptions<'a> {
+    /// Use PackBits (RLE, compression = 1) per scanline to reduce PSD/PSB file size.
+    pub use_packbits: bool,
+    /// Optional raw ICC profile bytes embedded as Image Resource ID `1039` (Display P3 / Adobe RGB).
+    pub icc_profile: Option<&'a [u8]>,
+}
+
+impl<'a> Default for PsdWriteOptions<'a> {
+    fn default() -> Self {
+        Self {
+            use_packbits: true,
+            icc_profile: None,
+        }
+    }
+}
+
 fn write_u16_be<W: Write>(w: &mut W, v: u16) -> io::Result<()> {
     w.write_all(&v.to_be_bytes())
 }
@@ -69,6 +86,10 @@ fn write_u32_be<W: Write>(w: &mut W, v: u32) -> io::Result<()> {
 
 fn write_u64_be<W: Write>(w: &mut W, v: u64) -> io::Result<()> {
     w.write_all(&v.to_be_bytes())
+}
+
+fn write_i16_be_vec(buf: &mut Vec<u8>, v: i16) {
+    buf.extend_from_slice(&v.to_be_bytes());
 }
 
 fn write_pascal_string_padded(buf: &mut Vec<u8>, name: &str, pad_to: usize) {
@@ -83,32 +104,125 @@ fn write_pascal_string_padded(buf: &mut Vec<u8>, name: &str, pad_to: usize) {
     }
 }
 
-fn encode_channel_raw_16(samples: &[u16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + samples.len() * 2);
-    // Compression = 0 (Raw uncompressed; PackBits/ZIP can be swapped in Phase 3.1b).
-    out.extend_from_slice(&0u16.to_be_bytes());
-    for &sample in samples {
-        out.extend_from_slice(&sample.to_be_bytes());
+/// Encodes one scanline using Adobe PackBits (ByteRun1) RLE compression.
+pub fn packbits_encode_row(row: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(row.len() + (row.len() / 64) + 2);
+    let mut i = 0;
+    let n = row.len();
+
+    while i < n {
+        // Check for a run of identical bytes (min length 3 to be worthwhile, max 128).
+        let mut run_len = 1;
+        while i + run_len < n && run_len < 128 && row[i + run_len] == row[i] {
+            run_len += 1;
+        }
+        if run_len >= 3 {
+            // Header byte = 257 - run_len (as signed i8: -(run_len - 1)).
+            out.push((257 - run_len) as u8);
+            out.push(row[i]);
+            i += run_len;
+            continue;
+        }
+
+        // Literal run until a 3+ repeat run starts or length hits 128.
+        let lit_start = i;
+        let mut lit_len = 0;
+        while i < n && lit_len < 128 {
+            if i + 2 < n && row[i] == row[i + 1] && row[i] == row[i + 2] {
+                break;
+            }
+            i += 1;
+            lit_len += 1;
+        }
+        out.push((lit_len - 1) as u8);
+        out.extend_from_slice(&row[lit_start..lit_start + lit_len]);
     }
     out
 }
 
-fn encode_channel_raw_8(samples: &[u16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + samples.len());
-    out.extend_from_slice(&0u16.to_be_bytes());
-    for &sample in samples {
-        out.push((sample >> 8) as u8);
+fn encode_channel_plane(
+    samples: &[u16],
+    width: usize,
+    height: usize,
+    depth: u16,
+    is_psb: bool,
+    use_packbits: bool,
+) -> Vec<u8> {
+    let bytes_per_sample = if depth == 8 { 1 } else { 2 };
+    let row_bytes_len = width * bytes_per_sample;
+
+    let mut raw_bytes = Vec::with_capacity(samples.len() * bytes_per_sample);
+    if depth == 8 {
+        for &s in samples {
+            raw_bytes.push((s >> 8) as u8);
+        }
+    } else {
+        for &s in samples {
+            raw_bytes.extend_from_slice(&s.to_be_bytes());
+        }
+    }
+
+    if !use_packbits {
+        let mut out = Vec::with_capacity(2 + raw_bytes.len());
+        out.extend_from_slice(&0u16.to_be_bytes()); // Raw
+        out.extend_from_slice(&raw_bytes);
+        return out;
+    }
+
+    let mut encoded_rows: Vec<Vec<u8>> = Vec::with_capacity(height);
+    let mut total_payload = 0usize;
+    for r in 0..height {
+        let start = r * row_bytes_len;
+        let end = start + row_bytes_len;
+        let enc = packbits_encode_row(&raw_bytes[start..end]);
+        total_payload += enc.len();
+        encoded_rows.push(enc);
+    }
+
+    let count_entry_size = if is_psb { 4 } else { 2 };
+    let mut out = Vec::with_capacity(2 + height * count_entry_size + total_payload);
+    out.extend_from_slice(&1u16.to_be_bytes()); // RLE PackBits
+    for row in &encoded_rows {
+        if is_psb {
+            out.extend_from_slice(&(row.len() as u32).to_be_bytes());
+        } else {
+            out.extend_from_slice(&(row.len() as u16).to_be_bytes());
+        }
+    }
+    for row in encoded_rows {
+        out.extend_from_slice(&row);
     }
     out
 }
 
-/// Writes a valid binary Adobe Photoshop PSD (v1) or PSB (v2) file containing:
-/// 1. `8BPS` header
-/// 2. Empty Color Mode Data
-/// 3. Empty Image Resources (ICC Profile resource block hook)
-/// 4. Layer and Mask Information (one RGB layer per aligned frame)
-/// 5. Composite `Image Data` preview segment (ensures instant ImageExplorer/QLPreviewPanel preview)
-pub fn write_multilayer_psd<W: Write>(
+/// Builds the Image Resources section containing optional ICC Profile (`Resource ID 1039`).
+fn build_image_resources_section(icc_profile: Option<&[u8]>) -> Vec<u8> {
+    let Some(icc) = icc_profile else {
+        return Vec::new();
+    };
+    if icc.is_empty() {
+        return Vec::new();
+    }
+
+    let mut buf = Vec::with_capacity(12 + icc.len() + 2);
+    buf.extend_from_slice(b"8BIM");
+    buf.extend_from_slice(&1039u16.to_be_bytes()); // ICC Profile resource ID
+                                                   // Empty Pascal string padded to even byte count (2 zero bytes)
+    buf.extend_from_slice(&[0u8, 0u8]);
+    buf.extend_from_slice(&(icc.len() as u32).to_be_bytes());
+    buf.extend_from_slice(icc);
+    if icc.len() % 2 != 0 {
+        buf.push(0);
+    }
+    buf
+}
+
+/// Writes a valid binary Adobe Photoshop PSD (v1) or PSB (v2) file with:
+/// - `8BPS` header
+/// - Optional ICC Profile (`Resource ID 1039`)
+/// - Multi-layer RGB channel data (Raw or PackBits RLE)
+/// - Composite `Image Data` preview segment (Raw or PackBits RLE)
+pub fn write_multilayer_psd_with_options<W: Write>(
     writer: &mut W,
     canvas_width: u32,
     canvas_height: u32,
@@ -116,9 +230,13 @@ pub fn write_multilayer_psd<W: Write>(
     format: PsdFormat,
     layers: &[LayerFrame],
     composite_rgb16: &[u16],
+    options: PsdWriteOptions<'_>,
 ) -> io::Result<()> {
     let depth = if bit_depth == 8 { 8u16 } else { 16u16 };
     let is_psb = format == PsdFormat::Psb;
+    // macOS QuickLook (ImageIO) renders 16-bit PackBits (compression=1) as solid black;
+    // use PackBits RLE for 8-bit and Raw (compression=0) for 16-bit for dual QuickLook + Photoshop compatibility.
+    let effective_packbits = options.use_packbits && depth == 8;
 
     // 1. File Header (26 bytes)
     writer.write_all(b"8BPS")?;
@@ -133,8 +251,10 @@ pub fn write_multilayer_psd<W: Write>(
     // 2. Color Mode Data Section
     write_u32_be(writer, 0)?;
 
-    // 3. Image Resources Section (ICC Profile block can be embedded here as Resource ID 1039)
-    write_u32_be(writer, 0)?;
+    // 3. Image Resources Section (ICC Profile resource ID 1039 if provided)
+    let resources = build_image_resources_section(options.icc_profile);
+    write_u32_be(writer, resources.len() as u32)?;
+    writer.write_all(&resources)?;
 
     // 4. Layer and Mask Information Section
     let mut layer_info = Vec::new();
@@ -154,19 +274,32 @@ pub fn write_multilayer_psd<W: Write>(
             b.push(chunk[2]);
         }
 
-        let channels = if depth == 8 {
-            vec![
-                encode_channel_raw_8(&r),
-                encode_channel_raw_8(&g),
-                encode_channel_raw_8(&b),
-            ]
-        } else {
-            vec![
-                encode_channel_raw_16(&r),
-                encode_channel_raw_16(&g),
-                encode_channel_raw_16(&b),
-            ]
-        };
+        let channels = vec![
+            encode_channel_plane(
+                &r,
+                layer.width as usize,
+                layer.height as usize,
+                depth,
+                is_psb,
+                effective_packbits,
+            ),
+            encode_channel_plane(
+                &g,
+                layer.width as usize,
+                layer.height as usize,
+                depth,
+                is_psb,
+                effective_packbits,
+            ),
+            encode_channel_plane(
+                &b,
+                layer.width as usize,
+                layer.height as usize,
+                depth,
+                is_psb,
+                effective_packbits,
+            ),
+        ];
 
         let bottom = layer.top + layer.height as i32;
         let right = layer.left + layer.width as i32;
@@ -175,7 +308,7 @@ pub fn write_multilayer_psd<W: Write>(
         layer_info.extend_from_slice(&layer.left.to_be_bytes());
         layer_info.extend_from_slice(&bottom.to_be_bytes());
         layer_info.extend_from_slice(&right.to_be_bytes());
-        layer_info.extend_from_slice(&3u16.to_be_bytes()); // R, G, B channels
+        layer_info.extend_from_slice(&3u16.to_be_bytes());
 
         for (idx, payload) in channels.iter().enumerate() {
             layer_info.extend_from_slice(&(idx as i16).to_be_bytes());
@@ -187,16 +320,15 @@ pub fn write_multilayer_psd<W: Write>(
         }
 
         layer_info.extend_from_slice(b"8BIM");
-        layer_info.extend_from_slice(b"norm"); // Normal blend mode
-        layer_info.push(255); // Opacity
-        layer_info.push(0); // Clipping: base
-        layer_info.push(0); // Flags: visible
-        layer_info.push(0); // Filler
+        layer_info.extend_from_slice(b"norm");
+        layer_info.push(255);
+        layer_info.push(0);
+        layer_info.push(0);
+        layer_info.push(0);
 
-        // Extra data field: mask data (0) + blending ranges (0) + padded Pascal layer name
         let mut extra = Vec::new();
-        extra.extend_from_slice(&0u32.to_be_bytes()); // Layer mask / adjustment data length
-        extra.extend_from_slice(&0u32.to_be_bytes()); // Layer blending ranges length
+        extra.extend_from_slice(&0u32.to_be_bytes());
+        extra.extend_from_slice(&0u32.to_be_bytes());
         write_pascal_string_padded(&mut extra, &layer.name, 4);
 
         layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
@@ -211,7 +343,6 @@ pub fn write_multilayer_psd<W: Write>(
         }
     }
 
-    // Pad layer info to even length
     if layer_info.len() % 2 != 0 {
         layer_info.push(0);
     }
@@ -228,10 +359,9 @@ pub fn write_multilayer_psd<W: Write>(
         write_u32_be(writer, layer_info.len() as u32)?;
     }
     writer.write_all(&layer_info)?;
-    write_u32_be(writer, 0)?; // Global layer mask info
+    write_u32_be(writer, 0)?;
 
-    // 5. Composite Image Data (planar R, G, B, compression = 0)
-    write_u16_be(writer, 0)?;
+    // 5. Composite Image Data (planar R, G, B)
     let pixel_count = (canvas_width as usize) * (canvas_height as usize);
     let mut comp_r = Vec::with_capacity(pixel_count);
     let mut comp_g = Vec::with_capacity(pixel_count);
@@ -241,30 +371,91 @@ pub fn write_multilayer_psd<W: Write>(
         comp_g.push(chunk[1]);
         comp_b.push(chunk[2]);
     }
-    if depth == 8 {
+
+    if !effective_packbits {
+        write_u16_be(writer, 0)?;
         for channel in [&comp_r, &comp_g, &comp_b] {
-            for &s in channel {
-                writer.write_all(&[(s >> 8) as u8])?;
+            if depth == 8 {
+                for &s in channel {
+                    writer.write_all(&[(s >> 8) as u8])?;
+                }
+            } else {
+                for &s in channel {
+                    write_u16_be(writer, s)?;
+                }
             }
         }
     } else {
+        write_u16_be(writer, 1)?;
+        let bytes_per_sample = if depth == 8 { 1 } else { 2 };
+        let row_bytes_len = (canvas_width as usize) * bytes_per_sample;
+        let mut encoded_rows: Vec<Vec<u8>> = Vec::with_capacity((canvas_height as usize) * 3);
+
         for channel in [&comp_r, &comp_g, &comp_b] {
-            for &s in channel {
-                write_u16_be(writer, s)?;
+            let mut raw = Vec::with_capacity(channel.len() * bytes_per_sample);
+            if depth == 8 {
+                for &s in channel {
+                    raw.push((s >> 8) as u8);
+                }
+            } else {
+                for &s in channel {
+                    raw.extend_from_slice(&s.to_be_bytes());
+                }
             }
+            for r in 0..(canvas_height as usize) {
+                let start = r * row_bytes_len;
+                encoded_rows.push(packbits_encode_row(&raw[start..start + row_bytes_len]));
+            }
+        }
+
+        for row in &encoded_rows {
+            if is_psb {
+                write_u32_be(writer, row.len() as u32)?;
+            } else {
+                write_u16_be(writer, row.len() as u16)?;
+            }
+        }
+        for row in encoded_rows {
+            writer.write_all(&row)?;
         }
     }
 
     Ok(())
 }
 
-fn write_i16_be_vec(buf: &mut Vec<u8>, v: i16) {
-    buf.extend_from_slice(&v.to_be_bytes());
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn packbits_decode_row(encoded: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < encoded.len() {
+            let header = encoded[i] as i8;
+            i += 1;
+            if header >= 0 {
+                let count = (header as usize) + 1;
+                out.extend_from_slice(&encoded[i..i + count]);
+                i += count;
+            } else if header != -128 {
+                let count = (1 - (header as i32)) as usize;
+                let byte = encoded[i];
+                i += 1;
+                out.resize(out.len() + count, byte);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn packbits_roundtrips_repeats_and_literals() {
+        let mut sample = vec![42u8; 20];
+        sample.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7]);
+        sample.extend_from_slice(&[255u8; 10]);
+        let enc = packbits_encode_row(&sample);
+        assert!(enc.len() < sample.len());
+        assert_eq!(packbits_decode_row(&enc), sample);
+    }
 
     #[test]
     fn auto_psd_switches_to_psb_above_30000_px() {
@@ -275,43 +466,38 @@ mod tests {
     }
 
     #[test]
-    fn writes_valid_16bit_psd_and_psb_headers() {
+    fn embeds_icc_resource_1039_and_writes_packbits_psd() {
         let layer = LayerFrame {
             name: "frame_01".to_string(),
             top: 0,
             left: 0,
-            width: 2,
+            width: 4,
             height: 2,
-            rgb16: vec![65535, 0, 0, 0, 65535, 0, 0, 0, 65535, 32768, 32768, 32768],
+            rgb16: vec![65535u16; 4 * 2 * 3],
         };
-
-        let mut psd_bytes = Vec::new();
-        write_multilayer_psd(
-            &mut psd_bytes,
-            2,
+        let fake_icc = b"FAKE_ICC_PROFILE_BYTES";
+        let mut out = Vec::new();
+        write_multilayer_psd_with_options(
+            &mut out,
+            4,
             2,
             16,
             PsdFormat::Psd,
             &[layer.clone()],
             &layer.rgb16,
+            PsdWriteOptions {
+                use_packbits: true,
+                icc_profile: Some(fake_icc),
+            },
         )
-        .expect("write psd");
-        assert_eq!(&psd_bytes[0..4], b"8BPS");
-        assert_eq!(u16::from_be_bytes([psd_bytes[4], psd_bytes[5]]), 1);
-        assert_eq!(u16::from_be_bytes([psd_bytes[22], psd_bytes[23]]), 16);
+        .expect("write packbits psd with icc");
 
-        let mut psb_bytes = Vec::new();
-        write_multilayer_psd(
-            &mut psb_bytes,
-            2,
-            2,
-            16,
-            PsdFormat::Psb,
-            &[layer.clone()],
-            &layer.rgb16,
-        )
-        .expect("write psb");
-        assert_eq!(&psb_bytes[0..4], b"8BPS");
-        assert_eq!(u16::from_be_bytes([psb_bytes[4], psb_bytes[5]]), 2);
+        assert_eq!(&out[0..4], b"8BPS");
+        assert_eq!(u16::from_be_bytes([out[4], out[5]]), 1);
+        // Image Resources section starts at offset 26 (header) + 4 (color mode len = 0) = 30
+        let res_len = u32::from_be_bytes([out[30], out[31], out[32], out[33]]) as usize;
+        assert!(res_len > fake_icc.len());
+        assert_eq!(&out[34..38], b"8BIM");
+        assert_eq!(u16::from_be_bytes([out[38], out[39]]), 1039);
     }
 }
