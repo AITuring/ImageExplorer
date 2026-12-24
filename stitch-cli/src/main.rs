@@ -1,9 +1,14 @@
 mod image_io;
 mod psd_writer;
+mod registration;
 
 use image_io::{make_synthetic_frame, try_load_image};
 use psd_writer::{
     resolve_output_path, write_multilayer_psd_with_options, LayerFrame, PsdFormat, PsdWriteOptions,
+};
+use registration::{
+    apply_gain_factors, cosine_feather_weight, estimate_block_gain_factors,
+    estimate_pairwise_translation,
 };
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -132,7 +137,7 @@ fn emit_progress(
 
 /// Loads real PPM/uncompressed-TIFF frames when readable, falling back to synthetic
 /// smoke-test frames otherwise, and applies linear feather blending in overlap zones.
-fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec<u16>, usize) {
+fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec<u16>, usize, f32) {
     let mut loaded_count = 0usize;
     let mut decoded = Vec::with_capacity(inputs.len());
     for (idx, path) in inputs.iter().enumerate() {
@@ -147,19 +152,46 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
         }
     }
 
-    let canvas_h = decoded.iter().map(|i| i.height).max().unwrap_or(256);
-    let mut cursor_x = 0u32;
-    let mut positions = Vec::with_capacity(decoded.len());
+    let mut positions: Vec<(i32, i32)> = vec![(0, 0)];
+    let mut min_conf = 1.0f32;
 
-    for (idx, img) in decoded.iter().enumerate() {
-        let overlap = if idx == 0 { 0 } else { (img.width / 6).min(48) };
-        let left = cursor_x.saturating_sub(overlap);
-        positions.push((left, overlap));
-        cursor_x = left + img.width;
+    for idx in 1..decoded.len() {
+        let align = estimate_pairwise_translation(&decoded[idx - 1], &decoded[idx]);
+        if align.confidence < min_conf {
+            min_conf = align.confidence;
+        }
+        // Only apply NCC shift when real correlation is present; otherwise fall back to clean overlap.
+        let (dx, dy) = if loaded_count >= 2 && align.confidence > 0.35 {
+            let gain = estimate_block_gain_factors(&decoded[idx - 1], &decoded[idx], align);
+            apply_gain_factors(&mut decoded[idx], gain);
+            (align.offset_x, align.offset_y)
+        } else {
+            let fallback_ov = (decoded[idx].width as i32 / 6).min(48);
+            ((decoded[idx - 1].width as i32 - fallback_ov).max(0), 0)
+        };
+        let (prev_x, prev_y) = positions[idx - 1];
+        positions.push((prev_x + dx, prev_y + dy));
     }
 
-    let canvas_w = cursor_x.max(1);
+    let min_x = positions.iter().map(|p| p.0).min().unwrap_or(0);
+    let min_y = positions.iter().map(|p| p.1).min().unwrap_or(0);
+    let max_x = positions
+        .iter()
+        .zip(decoded.iter())
+        .map(|(p, img)| p.0 + img.width as i32)
+        .max()
+        .unwrap_or(256);
+    let max_y = positions
+        .iter()
+        .zip(decoded.iter())
+        .map(|(p, img)| p.1 + img.height as i32)
+        .max()
+        .unwrap_or(256);
+
+    let canvas_w = (max_x - min_x).max(1) as u32;
+    let canvas_h = (max_y - min_y).max(1) as u32;
     let mut composite = vec![0u16; (canvas_w as usize) * (canvas_h as usize) * 3];
+    let mut occupied = vec![false; (canvas_w as usize) * (canvas_h as usize)];
     let mut layers = Vec::with_capacity(decoded.len());
 
     for (idx, img) in decoded.into_iter().enumerate() {
@@ -168,19 +200,31 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
             .and_then(|s| s.to_str())
             .unwrap_or("frame")
             .to_string();
-        let (left, overlap) = positions[idx];
+        let left = positions[idx].0 - min_x;
+        let top = positions[idx].1 - min_y;
+
+        // Track overlap width on the left side for smooth raised-cosine feathering.
+        let mut overlap_w = 0u32;
+        if idx > 0 {
+            let prev_right = (positions[idx - 1].0 - min_x) + layers[idx - 1].width as i32;
+            if prev_right > left {
+                overlap_w = (prev_right - left) as u32;
+            }
+        }
 
         for y in 0..img.height {
             for x in 0..img.width {
-                let src_off = ((y * img.width + x) * 3) as usize;
-                let dst_x = left + x;
-                if dst_x >= canvas_w || y >= canvas_h {
+                let dst_x = left + x as i32;
+                let dst_y = top + y as i32;
+                if dst_x < 0 || dst_y < 0 || dst_x >= canvas_w as i32 || dst_y >= canvas_h as i32 {
                     continue;
                 }
-                let dst_off = ((y * canvas_w + dst_x) * 3) as usize;
+                let src_off = ((y * img.width + x) * 3) as usize;
+                let pix_idx = (dst_y as usize) * (canvas_w as usize) + (dst_x as usize);
+                let dst_off = pix_idx * 3;
 
-                if idx > 0 && overlap > 0 && x < overlap {
-                    let alpha = (x as f32) / (overlap as f32);
+                if idx > 0 && occupied[pix_idx] && overlap_w > 0 && x < overlap_w {
+                    let alpha = cosine_feather_weight((x as f32) / (overlap_w as f32));
                     let inv = 1.0 - alpha;
                     for c in 0..3 {
                         let blended = composite[dst_off + c] as f32 * inv
@@ -192,20 +236,28 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
                     composite[dst_off + 1] = img.rgb16[src_off + 1];
                     composite[dst_off + 2] = img.rgb16[src_off + 2];
                 }
+                occupied[pix_idx] = true;
             }
         }
 
         layers.push(LayerFrame {
             name,
-            top: 0,
-            left: left as i32,
+            top,
+            left,
             width: img.width,
             height: img.height,
             rgb16: img.rgb16,
         });
     }
 
-    (canvas_w, canvas_h, layers, composite, loaded_count)
+    (
+        canvas_w,
+        canvas_h,
+        layers,
+        composite,
+        loaded_count,
+        min_conf,
+    )
 }
 
 fn main() {
@@ -243,7 +295,7 @@ fn main() {
         None,
     );
 
-    let (canvas_w, canvas_h, layers, composite, loaded_count) =
+    let (canvas_w, canvas_h, layers, composite, loaded_count, min_conf) =
         build_feathered_layers(&opts.inputs);
 
     emit_progress(
@@ -262,7 +314,12 @@ fn main() {
         opts.progress_json,
         "aligning",
         55,
-        &format!("Aligning {} layers ({})", layers.len(), opts.mode),
+        &format!(
+            "Aligned {} layers (mode={}, min_ncc={:.2})",
+            layers.len(),
+            opts.mode,
+            min_conf
+        ),
         None,
     );
 
