@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import <Foundation/Foundation.h>
 #import <MapKit/MapKit.h>
@@ -5,6 +6,17 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+void imageexplorer_set_app_icon(const uint8_t *bytes, size_t len) {
+    if (bytes == NULL || len == 0) return;
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytes:bytes length:len];
+        if (data == nil) return;
+        NSImage *image = [[NSImage alloc] initWithData:data];
+        if (image == nil) return;
+        [NSApp setApplicationIconImage:image];
+    }
+}
 
 static NSString *imageexplorer_join_address(MKPlacemark *placemark) {
     if (placemark == nil) return @"";

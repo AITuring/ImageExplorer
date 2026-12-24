@@ -99,9 +99,10 @@ export const FileGridItem = memo(function FileGridItem({
     entry,
     photoAnalysisEnabled && isSelected && canLoadViewportData
   );
+  const thumbnailSlotSize = Math.max(80, Math.round(iconSize - 24));
   const thumbnailSize = entry.is_dir
-    ? Math.max(48, Math.min(96, Math.round(iconSize * 0.44)))
-    : Math.max(80, Math.round(iconSize - 24));
+    ? Math.max(64, Math.round(thumbnailSlotSize * 0.82))
+    : thumbnailSlotSize;
   const cameraAfRegions = getCameraAfRegions(cameraAfMetadata);
   const focusRegions =
     cameraAfRegions ??
@@ -125,7 +126,7 @@ export const FileGridItem = memo(function FileGridItem({
   return (
     <div
       data-selected={isSelected}
-      className={`finder-grid-item group flex cursor-default flex-col items-center rounded-md p-2 transition-colors ${
+      className={`finder-grid-item group flex h-full cursor-default flex-col items-center rounded-md p-2 transition-colors ${
         isSelected
           ? "bg-accent/80 ring-primary/20 ring-1"
           : "hover:bg-accent/60 hover:ring-border/60 ring-1 ring-transparent"
@@ -144,14 +145,18 @@ export const FileGridItem = memo(function FileGridItem({
     >
       <div
         className="relative mb-1 flex max-w-full items-center justify-center overflow-hidden"
-        style={{ width: thumbnailSize, height: thumbnailSize }}
+        style={{ width: thumbnailSlotSize, height: thumbnailSlotSize }}
       >
         <FileThumbnail
           entry={entry}
           size={thumbnailSize}
           isScrolling={isScrolling}
           isInViewport={isInViewport}
-          className="h-full w-full rounded-md object-contain"
+          className={
+            entry.is_dir
+              ? "h-[82%] w-[82%] rounded-md object-contain"
+              : "h-full w-full rounded-md object-contain"
+          }
           fallbackClassName={
             entry.is_dir ? "h-16 w-16 text-blue-500" : "text-muted-foreground h-16 w-16"
           }

@@ -435,14 +435,99 @@ void imageexplorer_free_thumbnail(uint8_t *buffer) {
     free(buffer);
 }
 
+// Apply an EXIF Orientation (2..=8) transform to a CGImage in CoreGraphics
+// bottom-left coordinate space so portrait RAW embedded JPEGs whose inner JPEG
+// lacks an EXIF Orientation tag render upright everywhere.
+static CGImageRef imageexplorer_create_oriented_cgimage(CGImageRef image, NSInteger orientation) {
+    if (image == NULL || orientation <= 1 || orientation > 8) {
+        return NULL;
+    }
+    size_t srcW = CGImageGetWidth(image);
+    size_t srcH = CGImageGetHeight(image);
+    if (srcW == 0 || srcH == 0) {
+        return NULL;
+    }
+
+    BOOL swapAxes = (orientation >= 5 && orientation <= 8);
+    size_t dstW = swapAxes ? srcH : srcW;
+    size_t dstH = swapAxes ? srcW : srcH;
+
+    CGColorSpaceRef colorSpace = CGImageGetColorSpace(image);
+    BOOL releaseColorSpace = NO;
+    if (colorSpace == NULL || CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) {
+        colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        releaseColorSpace = YES;
+    }
+    if (colorSpace == NULL) {
+        return NULL;
+    }
+
+    CGContextRef ctx = CGBitmapContextCreate(
+        NULL,
+        dstW,
+        dstH,
+        8,
+        0,
+        colorSpace,
+        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host
+    );
+    if (releaseColorSpace) {
+        CGColorSpaceRelease(colorSpace);
+    }
+    if (ctx == NULL) {
+        return NULL;
+    }
+
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    switch (orientation) {
+        case 2: // Flip horizontal
+            CGContextTranslateCTM(ctx, (CGFloat)srcW, 0.0);
+            CGContextScaleCTM(ctx, -1.0, 1.0);
+            break;
+        case 3: // Rotate 180
+            CGContextTranslateCTM(ctx, (CGFloat)srcW, (CGFloat)srcH);
+            CGContextRotateCTM(ctx, M_PI);
+            break;
+        case 4: // Flip vertical
+            CGContextTranslateCTM(ctx, 0.0, (CGFloat)srcH);
+            CGContextScaleCTM(ctx, 1.0, -1.0);
+            break;
+        case 5: // Transpose (flip H + rotate 90 CCW)
+            CGContextTranslateCTM(ctx, (CGFloat)srcH, (CGFloat)srcW);
+            CGContextScaleCTM(ctx, -1.0, 1.0);
+            CGContextRotateCTM(ctx, -M_PI_2);
+            break;
+        case 6: // Rotate 90 CW
+            CGContextTranslateCTM(ctx, 0.0, (CGFloat)srcW);
+            CGContextRotateCTM(ctx, -M_PI_2);
+            break;
+        case 7: // Transverse (flip H + rotate 90 CW)
+            CGContextScaleCTM(ctx, -1.0, 1.0);
+            CGContextRotateCTM(ctx, M_PI_2);
+            break;
+        case 8: // Rotate 90 CCW
+            CGContextTranslateCTM(ctx, (CGFloat)srcH, 0.0);
+            CGContextRotateCTM(ctx, M_PI_2);
+            break;
+        default:
+            break;
+    }
+
+    CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, (CGFloat)srcW, (CGFloat)srcH), image);
+    CGImageRef rotated = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return rotated;
+}
+
 // Orientation-correct and optionally downscale an already-extracted JPEG buffer
-// using ImageIO. Returns NULL when the JPEG is already within `maxPixelSize`
-// and has normal orientation so the caller can return the original bytes
-// untouched with zero re-encoding overhead.
+// using ImageIO. `orientationOverride` carries the outer RAW IFD0 EXIF Orientation
+// (1..=8) when the embedded JPEG itself omits the Orientation tag (e.g. Nikon NEF).
+// Returns NULL when the JPEG is already within `maxPixelSize` and upright.
 uint8_t *imageexplorer_resize_jpeg_bytes(
     const uint8_t *jpegBytes,
     size_t jpegLength,
     uint32_t maxPixelSize,
+    uint32_t orientationOverride,
     size_t *outLength
 ) {
     if (jpegBytes == NULL || jpegLength == 0 || outLength == NULL) {
@@ -466,11 +551,12 @@ uint8_t *imageexplorer_resize_jpeg_bytes(
         NSNumber *pixelHeight = properties[(id)kCGImagePropertyPixelHeight];
         NSNumber *orientationNumber = properties[(id)kCGImagePropertyOrientation];
         NSUInteger maxDim = MAX(pixelWidth.unsignedIntegerValue, pixelHeight.unsignedIntegerValue);
-        NSInteger orientation = orientationNumber != nil ? orientationNumber.integerValue : 1;
+        NSInteger innerOrientation = orientationNumber != nil ? orientationNumber.integerValue : 1;
+        BOOL hasInnerTransform = innerOrientation > 1 && innerOrientation <= 8;
+        BOOL needsOverrideTransform = !hasInnerTransform && orientationOverride > 1 && orientationOverride <= 8;
 
         BOOL needsResize = maxPixelSize > 0 && maxDim > maxPixelSize;
-        BOOL needsTransform = orientation > 1 && orientation <= 8;
-        if (!needsResize && !needsTransform) {
+        if (!needsResize && !hasInnerTransform && !needsOverrideTransform) {
             CFRelease(source);
             return NULL;
         }
@@ -489,6 +575,14 @@ uint8_t *imageexplorer_resize_jpeg_bytes(
         CFRelease(source);
         if (image == NULL) {
             return NULL;
+        }
+
+        if (needsOverrideTransform) {
+            CGImageRef rotated = imageexplorer_create_oriented_cgimage(image, (NSInteger)orientationOverride);
+            if (rotated != NULL) {
+                CGImageRelease(image);
+                image = rotated;
+            }
         }
 
         CFMutableDataRef data = CFDataCreateMutable(kCFAllocatorDefault, 0);
@@ -595,11 +689,19 @@ uint8_t *imageexplorer_image_metadata(const char *path, size_t *length) {
 
         id width = properties[(NSString *)kCGImagePropertyPixelWidth];
         id height = properties[(NSString *)kCGImagePropertyPixelHeight];
-        if ([width isKindOfClass:NSNumber.class]) {
-            metadata[@"width"] = width;
+        NSNumber *orientationNumber = properties[(NSString *)kCGImagePropertyOrientation];
+        if (orientationNumber == nil && [tiff isKindOfClass:NSDictionary.class]) {
+            orientationNumber = tiff[(NSString *)kCGImagePropertyTIFFOrientation];
         }
-        if ([height isKindOfClass:NSNumber.class]) {
-            metadata[@"height"] = height;
+        NSInteger metaOrientation = orientationNumber != nil ? orientationNumber.integerValue : 1;
+        BOOL swapDimensions = (metaOrientation >= 5 && metaOrientation <= 8);
+        id displayWidth = swapDimensions ? height : width;
+        id displayHeight = swapDimensions ? width : height;
+        if ([displayWidth isKindOfClass:NSNumber.class]) {
+            metadata[@"width"] = displayWidth;
+        }
+        if ([displayHeight isKindOfClass:NSNumber.class]) {
+            metadata[@"height"] = displayHeight;
         }
 
         imageexplorer_set_string_value(

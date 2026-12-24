@@ -1621,11 +1621,14 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             {
+                const APP_ICON_BYTES: &[u8] = include_bytes!("../icons/icon.png");
                 extern "C" {
                     fn imageexplorer_disable_auto_window_tabbing();
+                    fn imageexplorer_set_app_icon(bytes: *const u8, len: usize);
                 }
                 unsafe {
                     imageexplorer_disable_auto_window_tabbing();
+                    imageexplorer_set_app_icon(APP_ICON_BYTES.as_ptr(), APP_ICON_BYTES.len());
                 }
                 apply_vibrancy(
                     &window,

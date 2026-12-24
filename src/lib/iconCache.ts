@@ -289,7 +289,11 @@ export function getLargestLoadedFileThumbnailUrl(
 /**
  * 通过 `thumb://` 等 URL 加载可安全读取像素的 HTMLImageElement（设置 crossOrigin="anonymous" 防止 canvas 污染）。
  */
-export function loadHtmlImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+export function loadHtmlImage(
+  url: string,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("Image load was cancelled", "AbortError"));
@@ -299,8 +303,13 @@ export function loadHtmlImage(url: string, signal?: AbortSignal): Promise<HTMLIm
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.decoding = "async";
+    let timer: number | null = null;
 
     const cleanup = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
       image.onload = null;
       image.onerror = null;
       signal?.removeEventListener("abort", handleAbort);
@@ -319,6 +328,13 @@ export function loadHtmlImage(url: string, signal?: AbortSignal): Promise<HTMLIm
       cleanup();
       reject(new Error(`Unable to load image: ${url}`));
     };
+    if (timeoutMs && timeoutMs > 0) {
+      timer = window.setTimeout(() => {
+        cleanup();
+        image.removeAttribute("src");
+        reject(new Error(`Timed out loading image: ${url}`));
+      }, timeoutMs);
+    }
     signal?.addEventListener("abort", handleAbort, { once: true });
     image.src = url;
   });

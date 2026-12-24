@@ -17,7 +17,7 @@ import type { FileEntry } from "@/types";
 export type VisibleSharpness = "sharp" | "soft" | "unavailable";
 
 const IMAGE_TYPES = new Set(IMAGE_EXTENSIONS.filter((type) => type !== "svg" && type !== "psd"));
-const SOURCE_SIZE = 1600;
+const SOURCE_SIZE = 1024;
 const SHARPNESS_CACHE_VERSION = 3;
 const SHARPNESS_CONCURRENCY = 3;
 const PUBLISH_INTERVAL_MS = 160;
@@ -76,6 +76,29 @@ const zeroSnapshot = () => 0;
 
 export function getLatestSharpnessMap(): ReadonlyMap<string, VisibleSharpness> {
   return latestVerdictByPath;
+}
+
+/** Record a sharpness verdict computed externally (e.g. Quick Look) and notify subscribed cards. */
+export function recordPhotoSharpnessVerdict(entry: FileEntry, verdict: VisibleSharpness): void {
+  const key = keyFor(entry);
+  results.delete(key);
+  results.set(key, verdict);
+  while (results.size > MAX_RESULTS) results.delete(results.keys().next().value!);
+  const changed = latestVerdictByPath.get(entry.path) !== verdict;
+  latestVerdictByPath.set(entry.path, verdict);
+  if (verdict === "sharp" || verdict === "soft") {
+    persistSharpnessBatch([
+      {
+        path: entry.path,
+        modified: entry.modified ?? 0,
+        fileSize: entry.size,
+        verdict,
+      },
+    ]);
+  }
+  if (changed) {
+    publishSharpnessUpdates([entry.path]);
+  }
 }
 
 export function useSharpnessStoreVersion(enabled = true): number {
@@ -149,7 +172,7 @@ async function measure(
   );
   let image: HTMLImageElement;
   try {
-    image = await loadHtmlImage(url, signal);
+    image = await loadHtmlImage(url, signal, 15_000);
   } catch {
     return "unavailable";
   }
@@ -216,18 +239,27 @@ export function useVisibleSharpness(
     let unpublishedCount = 0;
     let lastPublishedAt = performance.now();
 
-    const flush = () => {
+    const flush = (immediate = false) => {
       if (unpublishedCount === 0 || controller.signal.aborted) return;
       unpublishedCount = 0;
       lastPublishedAt = performance.now();
       const changed = Array.from(pendingPublishPaths);
       pendingPublishPaths.clear();
       if (changed.length > 0) {
-        startTransition(() => {
+        if (immediate) {
           publishSharpnessUpdates(changed);
-        });
+        } else {
+          startTransition(() => {
+            publishSharpnessUpdates(changed);
+          });
+        }
       }
     };
+    const flushTimer = window.setInterval(() => {
+      if (unpublishedCount > 0) {
+        flush(false);
+      }
+    }, PUBLISH_INTERVAL_MS);
 
     const run = async () => {
       // Hydrate persisted sharpness verdicts from SQLite before decoding any
@@ -335,14 +367,13 @@ export function useVisibleSharpness(
             }
           }
           unpublishedCount += 1;
-          if (unpublishedCount === 1 && verdicts.size === 1) {
-            flush();
+          if (isViewportPriority || (unpublishedCount === 1 && verdicts.size === 1)) {
+            flush(true);
           } else if (
-            isViewportPriority ||
             unpublishedCount >= PUBLISH_BATCH_SIZE ||
             performance.now() - lastPublishedAt >= PUBLISH_INTERVAL_MS
           ) {
-            flush();
+            flush(false);
           }
         }
       };
@@ -357,6 +388,7 @@ export function useVisibleSharpness(
     };
     void run();
     return () => {
+      window.clearInterval(flushTimer);
       controller.abort();
       if (pendingPersist.length > 0) {
         persistSharpnessBatch(pendingPersist.splice(0, pendingPersist.length));

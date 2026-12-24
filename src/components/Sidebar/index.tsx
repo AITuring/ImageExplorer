@@ -61,6 +61,7 @@ interface SidebarProps {
 const SIDEBAR_DEFAULT_WIDTH = 240;
 const SIDEBAR_MIN_WIDTH = 168;
 const SIDEBAR_COLLAPSE_THRESHOLD = 96;
+const SIDEBAR_EXPAND_THRESHOLD = 48;
 const SIDEBAR_MAX_WIDTH = 420;
 const SIDEBAR_KEYBOARD_STEP = 16;
 
@@ -530,14 +531,8 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
     [currentPath, home, onNavigate, t]
   );
   const [showHiddenFiles] = useSetting<boolean>("show_hidden_files", false);
-  const [storedSidebarWidth, setStoredSidebarWidth] = useSetting<number>(
-    "sidebar_width",
-    SIDEBAR_DEFAULT_WIDTH
-  );
-  const [storedSidebarCollapsed, setStoredSidebarCollapsed] = useSetting<boolean>(
-    "sidebar_collapsed",
-    false
-  );
+  const [storedSidebarWidth, setStoredSidebarWidth] = useState<number>(SIDEBAR_DEFAULT_WIDTH);
+  const [storedSidebarCollapsed, setStoredSidebarCollapsed] = useState<boolean>(false);
   const [draftSidebarWidth, setDraftSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const [draftSidebarCollapsed, setDraftSidebarCollapsed] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
@@ -547,7 +542,7 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
     : isResizing
       ? draftSidebarWidth
       : clampSidebarWidth(storedSidebarWidth);
-  const resizeStartRef = useRef({ x: 0, width: 0, wasCollapsed: false });
+  const resizeStartRef = useRef({ x: 0, width: 0, wasCollapsed: false, moved: false });
   const draftSidebarWidthRef = useRef(draftSidebarWidth);
   const draftSidebarCollapsedRef = useRef(draftSidebarCollapsed);
   const expandedSidebarWidthRef = useRef(clampSidebarWidth(storedSidebarWidth));
@@ -558,31 +553,31 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
     }
   }, [isResizing, storedSidebarWidth]);
 
-  const persistSidebarState = useCallback(
-    (width: number, collapsed: boolean) => {
-      const nextWidth = clampSidebarWidth(width);
-      if (!collapsed) {
-        expandedSidebarWidthRef.current = nextWidth;
-      }
-      draftSidebarWidthRef.current = nextWidth;
-      draftSidebarCollapsedRef.current = collapsed;
-      setDraftSidebarWidth(nextWidth);
-      setDraftSidebarCollapsed(collapsed);
-      void setStoredSidebarWidth(collapsed ? expandedSidebarWidthRef.current : nextWidth);
-      void setStoredSidebarCollapsed(collapsed);
-    },
-    [setStoredSidebarCollapsed, setStoredSidebarWidth]
-  );
+  const persistSidebarState = useCallback((width: number, collapsed: boolean) => {
+    const nextWidth = clampSidebarWidth(width);
+    if (!collapsed) {
+      expandedSidebarWidthRef.current = nextWidth;
+    }
+    draftSidebarWidthRef.current = nextWidth;
+    draftSidebarCollapsedRef.current = collapsed;
+    setDraftSidebarWidth(nextWidth);
+    setDraftSidebarCollapsed(collapsed);
+    setStoredSidebarWidth(collapsed ? expandedSidebarWidthRef.current : nextWidth);
+    setStoredSidebarCollapsed(collapsed);
+  }, []);
 
   const handleResizeStart = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      if ((event.target as Element | null)?.closest("button")) {
+        return;
+      }
       event.preventDefault();
       const wasCollapsed = isSidebarCollapsed;
       const startWidth = wasCollapsed ? 0 : sidebarWidth;
       if (!wasCollapsed) {
         expandedSidebarWidthRef.current = sidebarWidth;
       }
-      resizeStartRef.current = { x: event.clientX, width: startWidth, wasCollapsed };
+      resizeStartRef.current = { x: event.clientX, width: startWidth, wasCollapsed, moved: false };
       draftSidebarWidthRef.current = startWidth;
       draftSidebarCollapsedRef.current = wasCollapsed;
       setDraftSidebarWidth(startWidth);
@@ -598,9 +593,13 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
 
     const handlePointerMove = (event: PointerEvent) => {
       const { x, width: startWidth, wasCollapsed } = resizeStartRef.current;
-      const rawWidth = wasCollapsed ? event.clientX - x : startWidth + event.clientX - x;
+      const deltaX = event.clientX - x;
+      if (Math.abs(deltaX) > 4) {
+        resizeStartRef.current.moved = true;
+      }
+      const rawWidth = wasCollapsed ? deltaX : startWidth + deltaX;
       const nextCollapsed = wasCollapsed
-        ? rawWidth < SIDEBAR_MIN_WIDTH
+        ? rawWidth < SIDEBAR_EXPAND_THRESHOLD
         : rawWidth <= SIDEBAR_COLLAPSE_THRESHOLD;
       const nextWidth = clampSidebarWidth(rawWidth);
 
@@ -613,12 +612,17 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
       setDraftSidebarCollapsed(nextCollapsed);
     };
     const handlePointerUp = () => {
+      const { wasCollapsed, moved } = resizeStartRef.current;
       setIsResizing(false);
+      if (wasCollapsed && !moved) {
+        persistSidebarState(expandedSidebarWidthRef.current, false);
+        return;
+      }
       const collapsed = draftSidebarCollapsedRef.current;
-      void setStoredSidebarWidth(
+      setStoredSidebarWidth(
         collapsed ? expandedSidebarWidthRef.current : draftSidebarWidthRef.current
       );
-      void setStoredSidebarCollapsed(collapsed);
+      setStoredSidebarCollapsed(collapsed);
     };
 
     document.body.style.cursor = "col-resize";
@@ -634,7 +638,7 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
       document.removeEventListener("pointerup", handlePointerUp);
       document.removeEventListener("pointercancel", handlePointerUp);
     };
-  }, [isResizing, setStoredSidebarCollapsed, setStoredSidebarWidth]);
+  }, [isResizing, persistSidebarState]);
 
   const handleResizeKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -764,9 +768,16 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="finder-sidebar-header" data-tauri-drag-region />
+      <div
+        className={`finder-sidebar-header ${isSidebarCollapsed ? "hidden" : ""}`}
+        data-tauri-drag-region
+      />
 
-      <div className="finder-sidebar-scroll flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto">
+      <div
+        className={`finder-sidebar-scroll min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto ${
+          isSidebarCollapsed ? "hidden" : "flex"
+        }`}
+      >
         {/* 快速访问 */}
         <section>
           <h3 className="finder-sidebar-section-title">{t("sidebar.quick_access")}</h3>
@@ -1121,7 +1132,7 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
       </div>
 
       {/* 底部液态玻璃功能坞：废纸篓 & 设置 */}
-      <div className="finder-sidebar-footer shrink-0">
+      <div className={`finder-sidebar-footer shrink-0 ${isSidebarCollapsed ? "hidden" : ""}`}>
         <div className="grid grid-cols-[1.2fr_1fr] gap-1">
           <button
             className="finder-sidebar-footer-btn text-muted-foreground hover:text-foreground flex h-8 min-w-0 items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium whitespace-nowrap"
@@ -1181,10 +1192,11 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
         {isSidebarCollapsed && (
           <button
             type="button"
-            className="bg-background/95 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-primary/70 absolute top-1/2 right-0 z-[60] flex h-10 w-5 translate-x-full -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 shadow-md transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            className="bg-background/95 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-primary/70 absolute top-1/2 right-0 z-[60] flex h-10 w-5 translate-x-full -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 shadow-md transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              persistSidebarState(SIDEBAR_MIN_WIDTH, false);
+              persistSidebarState(expandedSidebarWidthRef.current, false);
             }}
             aria-label={t("sidebar.show")}
             title={t("sidebar.show")}

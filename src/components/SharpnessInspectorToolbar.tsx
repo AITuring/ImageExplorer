@@ -2,11 +2,13 @@ import { memo, useMemo } from "react";
 import { Crop, Image, Loader2, RotateCcw, ScanSearch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SharpnessInspectorStatus } from "@/hooks/useSharpnessInspector";
+import type { VisibleSharpness } from "@/hooks/useVisibleSharpness";
 import type { NormalizedRect, SharpnessMaskResult } from "@/lib/sharpnessAnalysis";
 
 interface SharpnessInspectorToolbarProps {
   enabled: boolean;
   status: SharpnessInspectorStatus;
+  verdict?: VisibleSharpness;
   selectionMode: boolean;
   selection: NormalizedRect | null;
   result: SharpnessMaskResult | null;
@@ -18,6 +20,7 @@ interface SharpnessInspectorToolbarProps {
 export const SharpnessInspectorToolbar = memo(function SharpnessInspectorToolbar({
   enabled,
   status,
+  verdict,
   selectionMode,
   selection,
   result,
@@ -80,10 +83,20 @@ export const SharpnessInspectorToolbar = memo(function SharpnessInspectorToolbar
           >
             <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t("common.quick_look.sharpness_tool")}</span>
-            <span
-              aria-hidden="true"
-              className={`h-1.5 w-1.5 rounded-full ${enabled ? "bg-rose-400" : "bg-white/35"}`}
-            />
+            {!enabled && verdict === "sharp" ? (
+              <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                {t("common.photo_visible_sharp_short")}
+              </span>
+            ) : !enabled && verdict === "soft" ? (
+              <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                {t("common.photo_visible_soft_short")}
+              </span>
+            ) : (
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${enabled ? "bg-rose-400" : "bg-white/35"}`}
+              />
+            )}
           </button>
 
           {enabled ? (

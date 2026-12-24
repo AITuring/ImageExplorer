@@ -254,12 +254,17 @@ fn generate_quicklook_thumbnail_bytes_in_process(
 }
 
 #[cfg(target_os = "macos")]
-fn resize_jpeg_bytes_in_process(jpeg: &[u8], max_pixel_size: u32) -> Option<Vec<u8>> {
+fn resize_jpeg_bytes_in_process(
+    jpeg: &[u8],
+    max_pixel_size: u32,
+    orientation_override: u32,
+) -> Option<Vec<u8>> {
     extern "C" {
         fn imageexplorer_resize_jpeg_bytes(
             jpeg_bytes: *const u8,
             jpeg_length: usize,
             max_pixel_size: u32,
+            orientation_override: u32,
             out_length: *mut usize,
         ) -> *mut u8;
         fn imageexplorer_free_thumbnail(buffer: *mut u8);
@@ -267,7 +272,13 @@ fn resize_jpeg_bytes_in_process(jpeg: &[u8], max_pixel_size: u32) -> Option<Vec<
 
     let mut out_len = 0usize;
     let buffer = unsafe {
-        imageexplorer_resize_jpeg_bytes(jpeg.as_ptr(), jpeg.len(), max_pixel_size, &mut out_len)
+        imageexplorer_resize_jpeg_bytes(
+            jpeg.as_ptr(),
+            jpeg.len(),
+            max_pixel_size,
+            orientation_override,
+            &mut out_len,
+        )
     };
     if buffer.is_null() || out_len == 0 {
         return None;
@@ -279,7 +290,7 @@ fn resize_jpeg_bytes_in_process(jpeg: &[u8], max_pixel_size: u32) -> Option<Vec<
 
 #[cfg(target_os = "macos")]
 struct RawExtractedJpegCache {
-    entries: std::collections::VecDeque<(String, std::sync::Arc<Vec<u8>>)>,
+    entries: std::collections::VecDeque<(String, std::sync::Arc<Vec<u8>>, u16)>,
     total_bytes: usize,
 }
 
@@ -295,34 +306,40 @@ impl RawExtractedJpegCache {
         }
     }
 
-    fn get(&mut self, key: &str) -> Option<std::sync::Arc<Vec<u8>>> {
-        let pos = self.entries.iter().position(|(k, _)| k == key)?;
-        let (k, bytes) = self.entries.remove(pos)?;
+    fn get(&mut self, key: &str) -> Option<(std::sync::Arc<Vec<u8>>, u16)> {
+        let pos = self.entries.iter().position(|(k, _, _)| k == key)?;
+        let (k, bytes, orientation) = self.entries.remove(pos)?;
         let cloned = std::sync::Arc::clone(&bytes);
-        self.entries.push_back((k, bytes));
-        Some(cloned)
+        self.entries.push_back((k, bytes, orientation));
+        Some((cloned, orientation))
     }
 
-    fn insert(&mut self, key: String, bytes: Vec<u8>) -> std::sync::Arc<Vec<u8>> {
+    fn insert(
+        &mut self,
+        key: String,
+        bytes: Vec<u8>,
+        orientation: u16,
+    ) -> (std::sync::Arc<Vec<u8>>, u16) {
         let arc = std::sync::Arc::new(bytes);
         let len = arc.len();
         if len > Self::MAX_BYTES / 2 {
-            return arc;
+            return (arc, orientation);
         }
-        if let Some(pos) = self.entries.iter().position(|(k, _)| k == &key) {
-            if let Some((_, old)) = self.entries.remove(pos) {
+        if let Some(pos) = self.entries.iter().position(|(k, _, _)| k == &key) {
+            if let Some((_, old, _)) = self.entries.remove(pos) {
                 self.total_bytes = self.total_bytes.saturating_sub(old.len());
             }
         }
         self.total_bytes += len;
-        self.entries.push_back((key, std::sync::Arc::clone(&arc)));
+        self.entries
+            .push_back((key, std::sync::Arc::clone(&arc), orientation));
         while self.entries.len() > Self::MAX_ENTRIES || self.total_bytes > Self::MAX_BYTES {
-            let Some((_, oldest)) = self.entries.pop_front() else {
+            let Some((_, oldest, _)) = self.entries.pop_front() else {
                 break;
             };
             self.total_bytes = self.total_bytes.saturating_sub(oldest.len());
         }
-        arc
+        (arc, orientation)
     }
 }
 
@@ -349,7 +366,7 @@ pub fn get_raw_embedded_jpeg_bytes_blocking(
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     let cache_key = format!(
-        "raw2:{}:{}:{}:{}",
+        "raw3:{}:{}:{}:{}",
         path,
         metadata.len(),
         modified,
@@ -367,18 +384,19 @@ pub fn get_raw_embedded_jpeg_bytes_blocking(
         .ok()
         .and_then(|mut guard| guard.get(&source_key));
     let extracted = match cached_source {
-        Some(bytes) => Some(bytes),
-        None => crate::raw_preview::extract_embedded_jpeg_from_path(path_obj).map(|bytes| {
-            match raw_extracted_jpeg_cache().lock() {
-                Ok(mut guard) => guard.insert(source_key, bytes),
-                Err(_) => std::sync::Arc::new(bytes),
-            }
-        }),
+        Some(pair) => Some(pair),
+        None => crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(path_obj).map(
+            |preview| match raw_extracted_jpeg_cache().lock() {
+                Ok(mut guard) => guard.insert(source_key, preview.bytes, preview.orientation),
+                Err(_) => (std::sync::Arc::new(preview.bytes), preview.orientation),
+            },
+        ),
     };
 
-    if let Some(extracted) = extracted.filter(|bytes| !bytes.is_empty()) {
-        let final_bytes = resize_jpeg_bytes_in_process(&extracted, max_pixel_size)
-            .unwrap_or_else(|| (*extracted).clone());
+    if let Some((extracted, orientation)) = extracted.filter(|(bytes, _)| !bytes.is_empty()) {
+        let final_bytes =
+            resize_jpeg_bytes_in_process(&extracted, max_pixel_size, u32::from(orientation))
+                .unwrap_or_else(|| (*extracted).clone());
         return Some(crate::cache::set_thumb_bytes_cache(cache_key, final_bytes));
     }
 

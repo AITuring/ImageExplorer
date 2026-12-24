@@ -59,8 +59,13 @@ function runSharpnessWorker(
   return new Promise((resolve, reject) => {
     const worker = acquireWorker();
     let settled = false;
+    let timer: number | null = null;
 
     const cleanup = (reusable: boolean) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
       signal.removeEventListener("abort", handleAbort);
       releaseWorker(worker, reusable);
     };
@@ -71,6 +76,10 @@ function runSharpnessWorker(
       callback();
     };
     const handleAbort = () => finish(false, () => reject(abortError()));
+    timer = window.setTimeout(
+      () => finish(false, () => reject(new Error("Sharpness worker timed out"))),
+      12_000
+    );
 
     worker.onmessage = (event: MessageEvent<SharpnessWorkerResponse>) => {
       const response = event.data;

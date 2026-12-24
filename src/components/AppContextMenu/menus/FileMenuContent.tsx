@@ -551,9 +551,9 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
         <>
           <ContextMenuSeparator />
           <MenuItem
-            sysIcon={{ type: "path", value: SYSTEM_PATHS.TRASH_ICON }}
             fallbackIcon={Trash2}
             label={t("context_menu.move_to_trash")}
+            shortcut={actions.commands?.delete?.shortcut ?? "⌘⌫"}
             disabled={
               actions.commands?.delete ? !isCommandEnabled(actions.commands.delete, targets) : false
             }
@@ -564,24 +564,6 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
             }
             destructive
           />
-          {actions.onDeleteImmediately && (
-            <MenuItem
-              fallbackIcon={Trash2}
-              label={t("context_menu.delete_immediately")}
-              shortcut={actions.commands?.deleteImmediately?.shortcut ?? "⌥⌘⌫"}
-              disabled={
-                actions.commands?.deleteImmediately
-                  ? !isCommandEnabled(actions.commands.deleteImmediately, targets)
-                  : false
-              }
-              onClick={() =>
-                actions.commands?.deleteImmediately
-                  ? runCommand(actions.commands.deleteImmediately, targets)
-                  : actions.onDeleteImmediately?.(targets)
-              }
-              destructive
-            />
-          )}
         </>
       )}
     </ContextMenuContent>

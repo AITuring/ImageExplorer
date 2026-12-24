@@ -50,6 +50,9 @@ import {
 } from "@/lib/quickLookPreview";
 import { useCameraAfMetadata } from "@/hooks/useCameraAfMetadata";
 import { useSharpnessInspector } from "@/hooks/useSharpnessInspector";
+import { recordPhotoSharpnessVerdict, usePhotoSharpness } from "@/hooks/useVisibleSharpness";
+import { extractSharpnessRegionPixels } from "@/lib/sharpnessAnalysis";
+import { computeSharpnessVerdictOffThread } from "@/lib/sharpnessWorker";
 import { usePhotoMetadata } from "@/hooks/usePhotoMetadata";
 import {
   formatAperture,
@@ -511,6 +514,7 @@ const ZoomableImagePreview = memo(function ZoomableImagePreview({
   const canInspectSharpness = isAnalyzablePhoto(entry);
   // Keep sharpness peaking strictly on-demand so browsing and zooming RAWs
   // never stalls the main thread with a 64MB full-frame getImageData() copy.
+  const photoSharpnessVerdict = usePhotoSharpness(entry.path, canInspectSharpness);
   const sharpnessInspector = useSharpnessInspector({
     entry,
     displayedDimensions: imageDimensions,
@@ -672,11 +676,57 @@ const ZoomableImagePreview = memo(function ZoomableImagePreview({
     (node: HTMLImageElement | null) => {
       sourceImgRef.current = node;
       if (node && node.complete && node.naturalWidth > 0) {
+        if (canInspectSharpness) {
+          registerSharpnessPreviewImage(node);
+        }
         applyCameraToDom();
       }
     },
-    [applyCameraToDom]
+    [applyCameraToDom, canInspectSharpness, registerSharpnessPreviewImage]
   );
+
+  // If the folder scanner paused before reaching this photo, compute its
+  // lightweight verdict off-thread once the preview image is ready so the
+  // toolbar shows Sharp/Soft immediately and writes back into the folder cache.
+  useEffect(() => {
+    if (!canInspectSharpness || photoSharpnessVerdict !== undefined) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      if (controller.signal.aborted) return;
+      try {
+        const img = sourceImgRef.current;
+        const candidate =
+          img && img.complete && Math.max(img.naturalWidth, img.naturalHeight) >= 512
+            ? img
+            : await loadHtmlImage(
+                buildFileThumbnailUrl(entry.path, entry.modified, entry.size, 1024, true, false),
+                controller.signal,
+                15_000
+              );
+        if (controller.signal.aborted) return;
+        const region = extractSharpnessRegionPixels(
+          candidate,
+          { x: 0, y: 0, width: 1, height: 1 },
+          1024
+        );
+        const isSharp = await computeSharpnessVerdictOffThread(
+          region.pixels,
+          region.width,
+          region.height,
+          controller.signal
+        );
+        if (!controller.signal.aborted) {
+          recordPhotoSharpnessVerdict(entry, isSharp ? "sharp" : "soft");
+        }
+      } catch {
+        // Best-effort badge hydration; ignore abort or decode failures.
+      }
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canInspectSharpness, entry, imageDimensions, photoSharpnessVerdict]);
 
   const syncZoomUiThresholds = useCallback((scale: number) => {
     const nextZoomed = scale > 1.005;
@@ -1076,6 +1126,7 @@ const ZoomableImagePreview = memo(function ZoomableImagePreview({
         <SharpnessInspectorToolbar
           enabled={sharpnessInspector.enabled}
           status={sharpnessInspector.status}
+          verdict={photoSharpnessVerdict}
           selectionMode={sharpnessInspector.selectionMode}
           selection={sharpnessInspector.selection}
           result={sharpnessInspector.result}
@@ -2442,8 +2493,8 @@ export const QuickLook = memo(function QuickLook({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Title Bar */}
-        <div className="bg-muted/25 relative flex h-10 shrink-0 items-center justify-between border-b border-black/6 px-2.5">
-          <div className="flex gap-1">
+        <div className="bg-muted/25 relative flex h-10 shrink-0 items-center justify-between gap-3 border-b border-black/6 px-2.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={onClose}
@@ -2475,16 +2526,16 @@ export const QuickLook = memo(function QuickLook({
               </>
             ) : null}
           </div>
-          <div className="pointer-events-none absolute left-1/2 flex max-w-[44%] min-w-0 -translate-x-1/2 items-center gap-2 text-xs font-medium">
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden text-xs font-medium">
             <span className="truncate" title={entry.name}>
               {entry.name}
             </span>
-            <span className="text-muted-foreground shrink-0 font-normal tabular-nums">
+            <span className="text-muted-foreground shrink-0 font-normal whitespace-nowrap tabular-nums">
               {t("common.quick_look.preview")}
               <span ref={zoomIndicatorRef}>{previewType === "image" ? " 100%" : ""}</span>
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {previewType === "image" && (
               <button
                 type="button"

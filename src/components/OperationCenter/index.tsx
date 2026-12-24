@@ -1,13 +1,16 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Archive,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Clock3,
   Copy,
   FolderInput,
   FolderPlus,
   FilePlus2,
+  Loader2,
   Pencil,
   PackageOpen,
   RotateCcw,
@@ -219,6 +222,7 @@ function OperationRow({
 
 export function OperationCenter() {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const {
     operations,
     actionErrors,
@@ -233,16 +237,73 @@ export function OperationCenter() {
     () => operations.filter((operation) => !isTerminalOperationStatus(operation.status)).length,
     [operations]
   );
+  const hasClearable = useMemo(
+    () =>
+      operations.some(
+        (operation) =>
+          isTerminalOperationStatus(operation.status) &&
+          operation.undo_status !== "queued" &&
+          operation.undo_status !== "running"
+      ),
+    [operations]
+  );
+  const hasFailed = useMemo(
+    () => operations.some((operation) => operation.status === "failed"),
+    [operations]
+  );
 
   if (operations.length === 0) return null;
 
+  if (!expanded) {
+    return (
+      <div
+        className="bg-popover/95 text-popover-foreground fixed right-4 bottom-10 z-50 flex items-center gap-1 rounded-full border py-1 pr-1.5 pl-2.5 shadow-lg backdrop-blur-xs"
+        aria-label={t("operations.title")}
+      >
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="hover:text-foreground inline-flex items-center gap-1.5 text-xs font-medium"
+        >
+          {activeCount > 0 ? (
+            <Loader2 className="text-primary h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : hasFailed ? (
+            <CircleAlert className="text-destructive h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+          )}
+          <span>{t("operations.title")}</span>
+          <span className="bg-muted text-muted-foreground rounded-full px-1.5 py-0.25 text-[11px] tabular-nums">
+            {activeCount > 0 ? activeCount : operations.length}
+          </span>
+          <ChevronUp className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        {activeCount === 0 && hasClearable && (
+          <button
+            type="button"
+            onClick={clearCompleted}
+            aria-label={t("operations.clear_completed")}
+            title={t("operations.clear_completed")}
+            className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-5 w-5 items-center justify-center rounded-full transition-colors"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <section
-      className="bg-popover text-popover-foreground fixed right-4 bottom-4 z-50 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border shadow-xl"
+      className="bg-popover text-popover-foreground fixed right-4 bottom-10 z-50 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border shadow-xl"
       aria-label={t("operations.title")}
     >
       <header className="border-border/50 flex items-center justify-between border-b px-3 py-2.5">
-        <div className="flex items-center gap-2 text-sm font-semibold">
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          className="flex items-center gap-2 text-sm font-semibold"
+        >
           <Clock3 className="text-muted-foreground h-4 w-4" aria-hidden="true" />
           {t("operations.title")}
           {activeCount > 0 && (
@@ -250,13 +311,9 @@ export function OperationCenter() {
               {activeCount}
             </span>
           )}
-        </div>
-        {operations.some(
-          (operation) =>
-            isTerminalOperationStatus(operation.status) &&
-            operation.undo_status !== "queued" &&
-            operation.undo_status !== "running"
-        ) && (
+          <ChevronDown className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        {hasClearable && (
           <button
             type="button"
             className="text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center text-xs"

@@ -7,6 +7,7 @@ import {
   type SharpnessMaskResult,
 } from "@/lib/sharpnessAnalysis";
 import { computeSharpnessMaskOffThread } from "@/lib/sharpnessWorker";
+import { recordPhotoSharpnessVerdict } from "@/hooks/useVisibleSharpness";
 import { buildFileThumbnailUrl, loadHtmlImage } from "@/lib/iconCache";
 import type { FileEntry } from "@/types";
 
@@ -168,7 +169,7 @@ export function useSharpnessInspector({
         true,
         false
       );
-      const image = await loadHtmlImage(url, signal);
+      const image = await loadHtmlImage(url, signal, 15_000);
       const naturalMaxEdge = Math.max(image.naturalWidth, image.naturalHeight);
       // If the embedded preview returned fewer pixels than requested (e.g. Sony
       // 1616px ARW embedded JPEG), requesting larger embedded sizes won't yield
@@ -272,6 +273,7 @@ export function useSharpnessInspector({
 
         if (isFullImage) {
           cacheFullImageResult(analysisKey, nextResult);
+          recordPhotoSharpnessVerdict(entry, nextResult.highlightedPixels > 0 ? "sharp" : "soft");
         }
         setResult(nextResult);
         setStatus(statusForResult(nextResult));
@@ -292,7 +294,7 @@ export function useSharpnessInspector({
         }
       }
     },
-    [analysisKey, cancelAnalysis, displayedDimensions, loadSourceImage]
+    [analysisKey, cancelAnalysis, displayedDimensions, entry, loadSourceImage]
   );
 
   const analyzeSelectionRef = useRef(analyzeSelection);
@@ -324,12 +326,7 @@ export function useSharpnessInspector({
         autoAnalysisFrameRef.current = null;
         autoAnalysisStartedRef.current = false;
       }
-      if (
-        !autoStartRef.current ||
-        !enabledRef.current ||
-        autoAnalysisStartedRef.current ||
-        resultRef.current
-      ) {
+      if (!enabledRef.current || autoAnalysisStartedRef.current || resultRef.current) {
         return;
       }
 
@@ -363,13 +360,8 @@ export function useSharpnessInspector({
       setEnabled(true);
       setSelectionMode(false);
       if (!result) {
-        const displayedImage = displayedImageRef.current;
-        if (displayedImage) {
-          autoAnalysisStartedRef.current = true;
-          void analyzeSelection(FULL_IMAGE_SELECTION, displayedImage);
-        } else {
-          setStatus("waiting");
-        }
+        autoAnalysisStartedRef.current = true;
+        void analyzeSelection(FULL_IMAGE_SELECTION, displayedImageRef.current);
       }
       return;
     }

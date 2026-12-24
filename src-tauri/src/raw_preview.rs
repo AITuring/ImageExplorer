@@ -93,9 +93,24 @@ impl Drop for MappedFile {
     }
 }
 
-/// Extract the largest embedded JPEG preview from a RAW file on disk.
+/// Camera-embedded JPEG preview paired with the outer RAW container's EXIF
+/// Orientation tag (`0x0112`, values `1..=8`, defaulting to `1`).
+///
+/// Nikon `.NEF`, Sony `.ARW`, Canon `.CR2`, and other TIFF-based RAW formats
+/// frequently store the embedded preview JPEG in raw sensor (landscape) layout
+/// without an inner EXIF Orientation tag while recording portrait rotation
+/// (`6` or `8`) in the outer TIFF IFD0.
+pub struct EmbeddedJpegPreview {
+    pub bytes: Vec<u8>,
+    pub orientation: u16,
+}
+
+/// Extract the largest embedded JPEG preview together with the outer RAW
+/// container's EXIF Orientation (`1..=8`) from a RAW file on disk.
 /// Uses `mmap` on Unix so large 50–100MB sensor payloads are never copied into heap RAM.
-pub fn extract_embedded_jpeg_from_path(path: &Path) -> Option<Vec<u8>> {
+pub fn extract_embedded_jpeg_with_orientation_from_path(
+    path: &Path,
+) -> Option<EmbeddedJpegPreview> {
     let ext = path.extension().and_then(|e| e.to_str())?;
     if !is_supported_raw_extension(ext) {
         return None;
@@ -104,36 +119,59 @@ pub fn extract_embedded_jpeg_from_path(path: &Path) -> Option<Vec<u8>> {
     #[cfg(unix)]
     {
         let mapped = MappedFile::open(path)?;
-        let jpeg = extract_embedded_jpeg(mapped.as_slice(), DEFAULT_MIN_PREVIEW_BYTES)?;
-        Some(jpeg.to_vec())
+        let (jpeg, orientation) =
+            extract_embedded_jpeg_with_orientation(mapped.as_slice(), DEFAULT_MIN_PREVIEW_BYTES)?;
+        Some(EmbeddedJpegPreview {
+            bytes: jpeg.to_vec(),
+            orientation,
+        })
     }
 
     #[cfg(not(unix))]
     {
         let bytes = std::fs::read(path).ok()?;
-        let jpeg = extract_embedded_jpeg(&bytes, DEFAULT_MIN_PREVIEW_BYTES)?;
-        Some(jpeg.to_vec())
+        let (jpeg, orientation) =
+            extract_embedded_jpeg_with_orientation(&bytes, DEFAULT_MIN_PREVIEW_BYTES)?;
+        Some(EmbeddedJpegPreview {
+            bytes: jpeg.to_vec(),
+            orientation,
+        })
     }
 }
 
-/// Extract the largest valid embedded JPEG slice from raw file bytes.
-pub fn extract_embedded_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
+/// Extract the largest embedded JPEG preview from a RAW file on disk.
+pub fn extract_embedded_jpeg_from_path(path: &Path) -> Option<Vec<u8>> {
+    extract_embedded_jpeg_with_orientation_from_path(path).map(|preview| preview.bytes)
+}
+
+/// Extract the largest valid embedded JPEG slice and outer EXIF Orientation
+/// (`1..=8`) from raw file bytes.
+pub fn extract_embedded_jpeg_with_orientation(
+    data: &[u8],
+    min_length: usize,
+) -> Option<(&[u8], u16)> {
     if data.len() < 16 {
         return None;
     }
 
     // 1. Fujifilm RAF
     if data.starts_with(b"FUJIFILMCCD-RAW ") {
-        return extract_raf_jpeg(data, min_length);
+        return extract_raf_jpeg(data, min_length).map(|jpeg| (jpeg, 1));
     }
 
     // 2. Canon CR3 (ISO-BMFF container)
     if data.len() >= 12 && &data[4..8] == b"ftyp" {
-        return extract_cr3_jpeg(data, min_length);
+        return extract_cr3_jpeg(data, min_length).map(|jpeg| (jpeg, 1));
     }
 
     // 3. TIFF-based RAWs (ARW, CR2, NEF, NRW, DNG, ORF, RW2, PEF, SRW, 3FR, IIQ, ...)
-    extract_tiff_jpeg(data, min_length)
+    extract_tiff_jpeg_with_orientation(data, min_length)
+}
+
+/// Extract the largest valid embedded JPEG slice from raw file bytes.
+#[cfg(test)]
+pub fn extract_embedded_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
+    extract_embedded_jpeg_with_orientation(data, min_length).map(|(jpeg, _)| jpeg)
 }
 
 /// Maximum number of leading header bytes scanned to verify a candidate JPEG's
@@ -282,7 +320,7 @@ fn read_tiff_scalar_u32(
     }
 }
 
-fn extract_tiff_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
+fn extract_tiff_jpeg_with_orientation(data: &[u8], min_length: usize) -> Option<(&[u8], u16)> {
     let little_endian = match data.get(0..2)? {
         b"II" => true,
         b"MM" => false,
@@ -301,6 +339,7 @@ fn extract_tiff_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
     let mut stack = vec![first_ifd];
     let mut visited = HashSet::new();
     let mut best: Option<&[u8]> = None;
+    let mut orientation: u16 = 1;
 
     while let Some(ifd_offset_u32) = stack.pop() {
         if ifd_offset_u32 == 0 || visited.len() >= MAX_IFDS_VISITED {
@@ -356,6 +395,17 @@ fn extract_tiff_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
                         read_tiff_scalar_u32(data, tag_offset, field_type, count, little_endian)
                     {
                         jpeg_length = Some(v as usize);
+                    }
+                }
+                // EXIF Orientation (1 = normal, 2..=8 = rotated/mirrored)
+                0x0112 => {
+                    if let Some(v) =
+                        read_tiff_scalar_u32(data, tag_offset, field_type, count, little_endian)
+                    {
+                        if (1..=8).contains(&v) && (ifd_offset_u32 == first_ifd || orientation == 1)
+                        {
+                            orientation = v as u16;
+                        }
                     }
                 }
                 // PhotometricInterpretation (32803 = CFA Bayer, 34892 = LinearRaw)
@@ -438,7 +488,7 @@ fn extract_tiff_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
         }
     }
 
-    best
+    best.map(|slice| (slice, orientation))
 }
 
 const CANON_CR3_UUID_PREVIEW: [u8; 16] = [
@@ -610,7 +660,7 @@ fn scan_cr3_stbl_for_jpeg<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::extract_embedded_jpeg;
+    use super::{extract_embedded_jpeg, extract_embedded_jpeg_with_orientation};
 
     fn fake_jpeg(payload_len: usize, fill: u8) -> Vec<u8> {
         // Minimal valid 8-bit 3-component baseline JPEG (SOI + SOF0 + padding + EOI)
@@ -862,5 +912,51 @@ mod tests {
         // next_ifd points back to itself (8)
         cyclic[10..14].copy_from_slice(&8u32.to_le_bytes());
         assert!(extract_embedded_jpeg(&cyclic, 32).is_none());
+    }
+    #[test]
+    fn extracts_outer_tiff_ifd0_orientation_alongside_embedded_jpeg() {
+        let embedded = fake_jpeg(512, 0x42);
+        // Little-endian TIFF with IFD0 containing:
+        //   0x0112 Orientation = 6 (Rotate 90 CW)
+        //   0x0201 JPEGInterchangeFormat = jpeg_offset
+        //   0x0202 JPEGInterchangeFormatLength = embedded.len()
+        let ifd_offset: u32 = 8;
+        let entry_count: u16 = 3;
+        let jpeg_offset: u32 = ifd_offset + 2 + u32::from(entry_count) * 12 + 4;
+
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II");
+        tiff.extend_from_slice(&42u16.to_le_bytes());
+        tiff.extend_from_slice(&ifd_offset.to_le_bytes());
+        tiff.extend_from_slice(&entry_count.to_le_bytes());
+
+        // Tag 0x0112 (Orientation), SHORT (3), count 1, value 6
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&6u16.to_le_bytes());
+        tiff.extend_from_slice(&0u16.to_le_bytes());
+
+        // Tag 0x0201 (JPEGInterchangeFormat), LONG (4), count 1, value jpeg_offset
+        tiff.extend_from_slice(&0x0201u16.to_le_bytes());
+        tiff.extend_from_slice(&4u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&jpeg_offset.to_le_bytes());
+
+        // Tag 0x0202 (JPEGInterchangeFormatLength), LONG (4), count 1, value len
+        tiff.extend_from_slice(&0x0202u16.to_le_bytes());
+        tiff.extend_from_slice(&4u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&(embedded.len() as u32).to_le_bytes());
+
+        // Next IFD = 0
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(tiff.len(), jpeg_offset as usize);
+        tiff.extend_from_slice(&embedded);
+
+        let (slice, orientation) =
+            extract_embedded_jpeg_with_orientation(&tiff, 64).expect("extract jpeg + orientation");
+        assert_eq!(slice, embedded.as_slice());
+        assert_eq!(orientation, 6);
     }
 }
