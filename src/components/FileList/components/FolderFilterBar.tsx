@@ -15,7 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FINDER_TAG_PRESETS } from "@/lib/finderTags";
+import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel } from "@/lib/finderTags";
 import {
   DEFAULT_FOLDER_FILTER,
   hasActiveFolderFilter,
@@ -262,7 +262,7 @@ export const FolderFilterBar = memo(function FolderFilterBar({
       <div className="flex items-center gap-1" role="group" aria-label={t("tags.section")}>
         {FINDER_TAG_PRESETS.map((preset) => {
           const active = filter.tagId === preset.id;
-          const label = t(preset.labelKey);
+          const label = getFinderTagDisplayLabel(preset, t);
           return (
             <button
               key={preset.id}

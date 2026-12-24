@@ -9,7 +9,7 @@ import {
 import { useClipboard } from "@/stores/clipboard";
 import { toast } from "@/stores/toast";
 import { isCommandEnabled, runCommand } from "@/lib/commands";
-import { FINDER_TAG_PRESETS, hasFinderTag } from "@/lib/finderTags";
+import { FINDER_TAG_PRESETS, getFinderTagDisplayLabel, hasFinderTag } from "@/lib/finderTags";
 import { isIcloudPlaceholderName } from "@/lib/icloudPlaceholder";
 import { isAnalyzablePhoto } from "@/lib/photoAnalysis";
 import { filterRawEditorPaths } from "@/lib/rawEditor";
@@ -499,7 +499,7 @@ export function FileMenuContent({ entry, selectedEntries, actions }: FileMenuCon
             <div className="flex items-center gap-1.5">
               {FINDER_TAG_PRESETS.map((preset) => {
                 const isActive = targets.every((item) => hasFinderTag(item.tags, preset.id));
-                const label = t(preset.labelKey);
+                const label = getFinderTagDisplayLabel(preset, t);
                 return (
                   <button
                     key={preset.id}
