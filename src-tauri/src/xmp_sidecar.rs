@@ -157,12 +157,12 @@ pub fn validate_gallery_xmp(meta: &GalleryXmpMetadata) -> Result<(), String> {
         }
     }
 
-    if let Some(method) = clean_opt(&meta.edit_method) {
-        if !ALLOWED_EDIT_METHODS.contains(&method.as_str()) {
-            return Err(format!(
-                "mg:EditMethod must be one of PixelShift, FocusStack, MatrixStitch (got {method})"
-            ));
-        }
+    if let Some(method) =
+        clean_opt(&meta.edit_method).filter(|m| !ALLOWED_EDIT_METHODS.contains(&m.as_str()))
+    {
+        return Err(format!(
+            "mg:EditMethod must be one of PixelShift, FocusStack, MatrixStitch (got {method})"
+        ));
     }
 
     if let Some(dt) = clean_opt(&meta.date_time_original) {
@@ -273,12 +273,10 @@ fn upsert_rdf_list_element(
 fn read_rdf_attr_or_elem(xml: &str, name: &str) -> Option<String> {
     let attr_pattern = format!(r#"{}\s*=\s*"([^"]*)""#, regex::escape(name));
     let attr_re = Regex::new(&attr_pattern).expect("valid attr read regex");
-    if let Some(caps) = attr_re.captures(xml) {
-        if let Some(m) = caps.get(1) {
-            let unescaped = xml_unescape(m.as_str()).trim().to_string();
-            if !unescaped.is_empty() {
-                return Some(unescaped);
-            }
+    if let Some(m) = attr_re.captures(xml).and_then(|caps| caps.get(1)) {
+        let unescaped = xml_unescape(m.as_str()).trim().to_string();
+        if !unescaped.is_empty() {
+            return Some(unescaped);
         }
     }
 
@@ -287,12 +285,10 @@ fn read_rdf_attr_or_elem(xml: &str, name: &str) -> Option<String> {
         tag = regex::escape(name)
     );
     let elem_re = Regex::new(&elem_pattern).expect("valid elem read regex");
-    if let Some(caps) = elem_re.captures(xml) {
-        if let Some(m) = caps.get(1) {
-            let unescaped = xml_unescape(m.as_str()).trim().to_string();
-            if !unescaped.is_empty() {
-                return Some(unescaped);
-            }
+    if let Some(m) = elem_re.captures(xml).and_then(|caps| caps.get(1)) {
+        let unescaped = xml_unescape(m.as_str()).trim().to_string();
+        if !unescaped.is_empty() {
+            return Some(unescaped);
         }
     }
 
@@ -347,8 +343,7 @@ pub fn build_or_merge_xmp(
 
     if let Some(existing) = existing_xml.filter(|s| s.contains("<rdf:Description")) {
         let with_rating = upsert_rdf_attr(existing, "xmp:Rating", rating_str.as_deref());
-        let with_label = upsert_rdf_attr(&with_rating, "xmp:Label", label);
-        return with_label;
+        return upsert_rdf_attr(&with_rating, "xmp:Label", label);
     }
 
     let mut attrs = Vec::new();
@@ -711,14 +706,18 @@ mod tests {
 
     #[test]
     fn gallery_xmp_validates_tag_source_limits_edit_method_and_date() {
-        let mut too_many_tags = GalleryXmpMetadata::default();
-        too_many_tags.tags = (0..51).map(|i| format!("tag-{i}")).collect();
+        let too_many_tags = GalleryXmpMetadata {
+            tags: (0..51).map(|i| format!("tag-{i}")).collect(),
+            ..Default::default()
+        };
         assert!(validate_gallery_xmp(&too_many_tags).is_err());
 
-        let mut too_many_sources = GalleryXmpMetadata::default();
-        too_many_sources.sources = (0..11)
-            .map(|i| format!("https://example.com/ref-{i}"))
-            .collect();
+        let too_many_sources = GalleryXmpMetadata {
+            sources: (0..11)
+                .map(|i| format!("https://example.com/ref-{i}"))
+                .collect(),
+            ..Default::default()
+        };
         assert!(validate_gallery_xmp(&too_many_sources).is_err());
 
         let bad_method = GalleryXmpMetadata {

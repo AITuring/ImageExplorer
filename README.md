@@ -52,7 +52,7 @@ Most photographers juggle **Finder** for disk organization, **Photo Mechanic / L
 ### 2. High-Speed RAW Photography Culling & Pro Quick Look
 
 - **Multi-Brand Zero-Copy RAW Engine** — Extracts embedded JPEG previews directly from `.ARW`, `.CR2`, `.CR3`, `.NEF`, `.NRW`, `.RAF`, `.ORF`, `.RW2`, `.PEF`, `.DNG` and more via a custom binary `thumb://` protocol, backed by a persistent disk LRU thumbnail cache, SQLite EXIF cache, and adjacent-frame preloading.
-- **Complete Culling Loop** — Flag Pick (`P`), Reject (`X`), Unflag (`U`), rate `⇧0`–`⇧5` stars directly in Grid/List/Gallery or Quick Look, toggle **Auto-Advance**, sort by **EXIF Capture Time**, and enable **RAW+JPG Stacking** so paired originals move, copy, delete, and rate together.
+- **Complete Culling Loop** — Flag Pick (`P`), Reject (`X`), Unflag (`U`), rate `⇧0`–`⇧5` stars directly in Grid/List/Gallery or Quick Look, toggle **Auto-Advance**, sort by **EXIF Capture Time**, and enable **ARW+JPG+HIF+.xmp Pairing & Pixel-Shift (4/16-frame) / Burst (<1.5s) Sequence Folding** with linked move/rename/delete and **museum Finder tag presets** (Red = Reject, Yellow = Stitch/Glare Fix, Green = Ready to Archive).
 - **Multi-Dimensional Filter Bar** — Filter any folder live by keyword, format, sharpness, Pick/Reject/Unflagged state, minimum star rating, Finder tag, and camera/lens EXIF.
 - **Automatic Burst & Sharpness Analysis** — Background worker groups similar viewpoints/bursts, highlights sharp vs. soft frames, supports **Auto-Pick Best**, and displays Sony MakerNote AF boxes when ExifTool is installed (`brew install exiftool`, optional).
 - **Bi-Directional Adobe XMP Sidecars** — Imports existing `.xmp` ratings/flags and exports culling decisions back to `.xmp` without clobbering Lightroom or Adobe Camera Raw develop edits.
@@ -96,7 +96,16 @@ Right-click any folder, empty directory area, or selected set of photos to launc
 
 ---
 
-### 4. Ingest, Batch Rename & Native Export
+### 4. Quality & Dedup Audit, My Gallery XMP/R2 Push & 16-bit PSD/PSB Stitching
+
+- **Folder Quality & Dedup Drawer** — Scans folders concurrently over `thumb://` using multi-scale pHash, local descriptors, and Laplacian variance sharpness scoring to cluster multi-angle / cropped duplicates, with one-click **Tag Blurry Red** and **Move Non-Best Duplicates to Trash**.
+- **Lossless My Gallery (`mg:*`) XMP Sidecar Editor** — Reads, validates, and atomically merges `https://gallery.aituring.xyz/ns/1.0/` metadata (artifact identity, strict collection vs. capture venue separation, exhibition IDs, edit method, specs, and sources) without disturbing Camera Raw / Lightroom `crs:*` edits.
+- **Direct R2 Draft Push & macOS Keychain Auth** — Uploads curated deliverables directly to Cloudflare R2 via `POST /api/admin/uploads/presign`, persists fixed `batch_id` queues in SQLite (schema v7) for idempotent resume-on-failure, and stores the Admin Bearer Token securely in **macOS Keychain**.
+- **16-bit Multi-Layer PSD/PSB Stitching Bridge (`stitch-cli`)** — Right-click 2+ frames to dispatch the standalone zero-dependency Rust [`stitch-cli`](./stitch-cli/README.md) with live NDJSON progress banner: native TIFF (Uncompressed/LZW/PackBits + Predictor 2) & macOS `sips` decoding, RANSAC homography (NCC fallback), Block Gain Compensation, DP min-energy seam **real Photoshop feathered User Masks**, auto-PSB above 30,000px, and ICC Profile (Resource 1039).
+
+---
+
+### 5. Ingest, Batch Rename & Native Export
 
 - **SD Card Date Ingest** — Automatically organizes camera card imports into `YYYY/YYYY-MM-DD/` folders while skipping existing duplicates.
 - **EXIF / Regex / Case Batch Rename** — Live-preview batch renamer supporting EXIF capture dates, camera model tokens, sequential numbering, regular expressions, and case transforms.
@@ -168,6 +177,8 @@ Built bundles are written to `src-tauri/target/release/bundle/`.
 
 Every push runs the [CI](./.github/workflows/ci.yml) and [Release](./.github/workflows/release.yml) workflows on both Apple Silicon (`macos-14`) and Intel (`macos-15-intel`) runners, executing `pnpm check:ci`, reserving the next patch version atomically, and publishing signed checksums + `.dmg`/`.app.zip` artifacts upon full success.
 
+- [2027 Development Roadmap (Phase 1–3 Status)](./docs/ROADMAP_2027.md)
+- [stitch-cli Pure-Rust 16-bit PSD/PSB Stitching Engine](./stitch-cli/README.md)
 - [Finder Gap Analysis & Development Plan (Chinese)](./docs/finder-gap-analysis-and-development-plan.zh-CN.md)
 - [Performance & Production Release Checklist](./docs/performance-release-checklist.md)
 - [Permissions & Local Data Boundaries](./docs/permissions.md)

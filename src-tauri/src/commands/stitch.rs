@@ -205,11 +205,13 @@ pub fn check_stitch_cli_available(cli_path: Option<String>) -> StitchCliAvailabi
 
 #[tauri::command]
 pub fn cancel_stitch_job(job_id: String) -> bool {
-    if let Ok(guard) = active_jobs().lock() {
-        if let Some(flag) = guard.get(&job_id) {
-            flag.store(true, Ordering::SeqCst);
-            return true;
-        }
+    if let Some(flag) = active_jobs()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&job_id).cloned())
+    {
+        flag.store(true, Ordering::SeqCst);
+        return true;
     }
     false
 }
@@ -281,11 +283,12 @@ pub async fn start_stitch_job(
                     return Ok(cancelled);
                 }
 
-                if let Ok(line) = line_res {
-                    if let Some(payload) = parse_progress_json_line(&job_id_for_task, &line) {
-                        last_payload = payload.clone();
-                        let _ = app.emit(STITCH_PROGRESS_EVENT, payload);
-                    }
+                if let Some(payload) = line_res
+                    .ok()
+                    .and_then(|line| parse_progress_json_line(&job_id_for_task, &line))
+                {
+                    last_payload = payload.clone();
+                    let _ = app.emit(STITCH_PROGRESS_EVENT, payload);
                 }
             }
         }

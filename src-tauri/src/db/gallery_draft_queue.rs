@@ -152,50 +152,29 @@ impl GalleryDraftQueueStore {
                  WHERE batch_id = ?1",
                 params![batch_id],
                 |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<String>>(6)?,
-                        row.get::<_, i64>(7)?,
-                        row.get::<_, i64>(8)?,
-                    ))
+                    Ok(GalleryDraftBatchRecord {
+                        batch_id: row.get(0)?,
+                        action: row.get(1)?,
+                        artifact_id: row.get(2)?,
+                        target_base_url: row.get(3)?,
+                        status: row.get(4)?,
+                        draft_response_json: row.get(5)?,
+                        last_error: row.get(6)?,
+                        created_at: row.get(7)?,
+                        updated_at: row.get(8)?,
+                        items: Vec::new(),
+                    })
                 },
             )
             .optional()
             .map_err(|error| error.to_string())?;
 
-        let Some((
-            batch_id,
-            action,
-            artifact_id,
-            target_base_url,
-            status,
-            draft_response_json,
-            last_error,
-            created_at,
-            updated_at,
-        )) = header
-        else {
+        let Some(mut record) = header else {
             return Ok(None);
         };
 
-        let items = Self::read_items(&conn, &batch_id)?;
-        Ok(Some(GalleryDraftBatchRecord {
-            batch_id,
-            action,
-            artifact_id,
-            target_base_url,
-            status,
-            draft_response_json,
-            last_error,
-            created_at,
-            updated_at,
-            items,
-        }))
+        record.items = Self::read_items(&conn, &record.batch_id)?;
+        Ok(Some(record))
     }
 
     pub fn list_recent_batches(
@@ -215,46 +194,26 @@ impl GalleryDraftQueueStore {
 
         let rows = stmt
             .query_map(params![limit.min(100) as i64], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, i64>(7)?,
-                    row.get::<_, i64>(8)?,
-                ))
+                Ok(GalleryDraftBatchRecord {
+                    batch_id: row.get(0)?,
+                    action: row.get(1)?,
+                    artifact_id: row.get(2)?,
+                    target_base_url: row.get(3)?,
+                    status: row.get(4)?,
+                    draft_response_json: row.get(5)?,
+                    last_error: row.get(6)?,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                    items: Vec::new(),
+                })
             })
             .map_err(|error| error.to_string())?;
 
         let mut batches = Vec::new();
         for row in rows {
-            let (
-                batch_id,
-                action,
-                artifact_id,
-                target_base_url,
-                status,
-                draft_response_json,
-                last_error,
-                created_at,
-                updated_at,
-            ) = row.map_err(|error| error.to_string())?;
-            let items = Self::read_items(&conn, &batch_id)?;
-            batches.push(GalleryDraftBatchRecord {
-                batch_id,
-                action,
-                artifact_id,
-                target_base_url,
-                status,
-                draft_response_json,
-                last_error,
-                created_at,
-                updated_at,
-                items,
-            });
+            let mut record = row.map_err(|error| error.to_string())?;
+            record.items = Self::read_items(&conn, &record.batch_id)?;
+            batches.push(record);
         }
 
         Ok(batches)

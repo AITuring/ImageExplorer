@@ -52,7 +52,7 @@
 ### 2. 高速 RAW 摄影选片与专业 Quick Look
 
 - **多品牌零拷贝 RAW 引擎**：直接解析 `.ARW` / `.CR2` / `.CR3` / `.NEF` / `.NRW` / `.RAF` / `.ORF` / `.RW2` / `.PEF` / `.DNG` 内嵌预览图，配合自定义二进制 `thumb://` 协议、磁盘 LRU 缩略图缓存、SQLite EXIF 缓存与相邻帧预取，翻图丝滑零卡顿。
-- **完整选片闭环**：全局与预览窗均支持 **精选（`P`）/ 淘汰（`X`）/ 清除（`U`）**、**星级评定（`⇧0`–`⇧5`）**、**自动前进下一张（Auto-Advance）**、**按 EXIF 拍摄时间排序**，以及 **RAW+JPG 堆叠联动**（复制、移动、删除、标星自动成对处理）。
+- **完整选片闭环**：全局与预览窗均支持 **精选（`P`）/ 淘汰（`X`）/ 清除（`U`）**、**星级评定（`⇧0`–`⇧5`）**、**自动前进下一张（Auto-Advance）**、**按 EXIF 拍摄时间排序**，以及 **ARW+JPG+HIF+.xmp 同名堆叠与像素位移（4/16 帧）/ 连拍（<1.5s）序列折叠**（移动、重命名、双删自动携带伴生文件），内置 **博物馆修图 Finder 标签预设**（红=废片、黄=待拼接/去反光、绿=可入库成品）。
 - **文件夹内多维筛选栏**：按关键词、文件格式、清晰度、精选/淘汰/未标记、最低星级、Finder 标签与相机/镜头 EXIF 实时组合过滤。
 - **自动连拍分组与清晰度分析**：后台 Worker 自动聚类相似视角/连拍组、标注锐利度并支持 **连拍自动择优（Auto-Pick Best）**；安装 ExifTool（`brew install exiftool`，可选）后可叠加显示 Sony MakerNote 相机对焦框。
 - **Adobe XMP 侧车文件双向同步**：既可导入已有 `.xmp` 星级与旗标，也可导出选片结果并无损合并进 `.xmp`，完整保留 Lightroom / Camera Raw 调色参数。
@@ -96,7 +96,16 @@
 
 ---
 
-### 4. SD 卡导片、批量重命名与原生导出
+### 4. 质检去重、My Gallery 侧车入库与 16-bit 多图层拼接
+
+- **目录级质检 / 去重抽屉**：通过 `thumb://` 并发扫描当前目录，结合多尺度感知哈希（pHash）、局部特征点与拉普拉斯方差清晰度评分，自动聚类同器物多角度与局部裁切重复图，支持 **糊片一键标红** 与 **重复非最佳帧一键移入废纸篓**。
+- **My Gallery (`mg:*`) 无损 XMP 侧车编辑器**：在检查器中直接读写并校验 `https://gallery.aituring.xyz/ns/1.0/` 命名空间字段（器物名、年代、馆藏/实拍场馆隔离、展讯、后期标记、规格与来源链接），无损保留 Lightroom / Camera Raw `crs:*` 调色参数。
+- **My Gallery R2 草稿直推与 Keychain 凭据保护**：通过 `POST /api/admin/uploads/presign` 将定稿成品直传 Cloudflare R2 暂存桶，本地 SQLite（schema v7）持久化固定 `batch_id` 与照片顺序，断网重试仅补传未完成项；Admin Bearer Token 通过 **macOS Keychain** 安全存储。
+- **多帧 16-bit PSD/PSB 拼接桥接（`stitch-cli`）**：右键选中 ≥2 张可拼接图片一键派发独立零依赖纯 Rust [`stitch-cli`](./stitch-cli/README.md)，支持 TIFF（Uncompressed/LZW/PackBits + Predictor 2）与 `sips` 多格式解码、RANSAC 单应性配准（自动回退 NCC）、Block Gain 光影拉平、最小能量缝合线 **真 Photoshop 羽化图层蒙版**、>30,000px 自动切换 `.psb`、ICC Profile（Resource 1039）与顶部实时进度横幅。
+
+---
+
+### 5. SD 卡导片、批量重命名与原生导出
 
 - **SD 卡按日期一键导入**：自动按 `YYYY/YYYY-MM-DD/` 目录结构拷贝归档，智能跳过已存在重复文件。
 - **EXIF / 正则 / 大小写批量重命名**：支持拍摄日期、机身型号、序号模板、正则表达式替换与大小写转换，实时预览新文件名。
@@ -168,6 +177,8 @@ APPLE_SIGNING_IDENTITY="-" pnpm tauri build --bundles app,dmg --config '{"bundle
 
 每次推送均会自动触发 [CI](./.github/workflows/ci.yml) 与 [Release](./.github/workflows/release.yml) 工作流，在 Apple Silicon（`macos-14`）与 Intel（`macos-15-intel`）双架构 macOS 环境下通过全部 `pnpm check:ci` 校验后，原子递增版本号并发布附带 SHA-256 校验文件的正式 Release。
 
+- [2027 开发路线图（Phase 1–3 进度总览）](./docs/ROADMAP_2027.md)
+- [stitch-cli 纯 Rust 16-bit PSD/PSB 拼接引擎说明](./stitch-cli/README.md)
 - [Finder 差异分析与开发计划](./docs/finder-gap-analysis-and-development-plan.zh-CN.md)
 - [性能与正式发布清单](./docs/performance-release-checklist.md)
 - [权限与本地数据边界](./docs/permissions.md)
