@@ -12,7 +12,7 @@
   "filter_placeholder": "Filter this folder...",
   "filter_format": "Filter by format",
   "filter_clear": "Clear",
-  "pair_raw_jpeg_hint": "Stack matching RAW + JPEG/HEIC pairs and sync delete/move/tag actions",
+  "pair_raw_jpeg_hint": "Stack matching RAW + JPG/HIF + .xmp sidecars and sync delete/move/rename/tag actions",
   "compare_photos": "Compare Side-by-Side",
   "compare_title": "Synchronized Photo Comparison",
   "compare_hint": "Scroll to zoom and drag to pan both photos together; press 1–7 to tag",
@@ -141,5 +141,9 @@
   },
   "new_folder_with_items": "New Folder With Items",
   "confirm_delete_immediately_single": "Are you sure you want to permanently delete \"{{name}}\"? This cannot be undone.",
-  "confirm_delete_immediately_multi": "Are you sure you want to permanently delete {{count}} items? This cannot be undone."
+  "confirm_delete_immediately_multi": "Are you sure you want to permanently delete {{count}} items? This cannot be undone.",
+  "fold_sequences": "Stacks",
+  "fold_sequences_hint": "Fold Sony Pixel Shift (4/16F) and <1.5s burst/focus-bracket sequences into a single card",
+  "expand_group_hint": "Expand group to select individual files",
+  "collapse_group_hint": "Collapse group back into a single card"
 }

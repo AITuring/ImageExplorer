@@ -31,6 +31,7 @@ interface FolderFilterBarProps {
   totalCount: number;
   filteredCount: number;
   pairCount: number;
+  sequenceCount?: number;
   cameraOptions?: string[];
   lensOptions?: string[];
   burstGroupCount?: number;
@@ -52,6 +53,7 @@ export const FolderFilterBar = memo(function FolderFilterBar({
   totalCount,
   filteredCount,
   pairCount,
+  sequenceCount = 0,
   cameraOptions = [],
   lensOptions = [],
   burstGroupCount = 0,
@@ -320,7 +322,7 @@ export const FolderFilterBar = memo(function FolderFilterBar({
 
       <span className="bg-border/60 h-3.5 w-[1px]" aria-hidden="true" />
 
-      {/* RAW+JPG pair stacking toggle */}
+      {/* RAW+JPG/HIF/XMP pair stacking toggle */}
       <button
         type="button"
         aria-pressed={filter.pairRawJpeg}
@@ -334,6 +336,25 @@ export const FolderFilterBar = memo(function FolderFilterBar({
       >
         <Layers className="h-3 w-3" aria-hidden="true" />
         <span>RAW+JPG{filter.pairRawJpeg && pairCount > 0 ? ` (${pairCount})` : ""}</span>
+      </button>
+
+      {/* Pixel Shift (4/16F) & <1.5s burst/focus-bracket sequence folding toggle */}
+      <button
+        type="button"
+        aria-pressed={filter.foldSequences}
+        onClick={() => onChange({ ...filter, foldSequences: !filter.foldSequences })}
+        title={t("file_list.fold_sequences_hint")}
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors ${
+          filter.foldSequences
+            ? "bg-primary/15 text-primary font-medium"
+            : "text-muted-foreground hover:bg-accent"
+        }`}
+      >
+        <Layers className="h-3 w-3" aria-hidden="true" />
+        <span>
+          {t("file_list.fold_sequences")}
+          {filter.foldSequences && sequenceCount > 0 ? ` (${sequenceCount})` : ""}
+        </span>
       </button>
 
       {/* Sort by EXIF Capture Time */}
@@ -435,7 +456,11 @@ export const FolderFilterBar = memo(function FolderFilterBar({
             <button
               type="button"
               onClick={() =>
-                onChange({ ...DEFAULT_FOLDER_FILTER, pairRawJpeg: filter.pairRawJpeg })
+                onChange({
+                  ...DEFAULT_FOLDER_FILTER,
+                  pairRawJpeg: filter.pairRawJpeg,
+                  foldSequences: filter.foldSequences,
+                })
               }
               className="text-primary text-[11px] hover:underline"
             >

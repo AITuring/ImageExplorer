@@ -255,7 +255,9 @@ export function FileList({
       setFolderFilter((current) => ({
         ...DEFAULT_FOLDER_FILTER,
         pairRawJpeg: current.pairRawJpeg,
+        foldSequences: current.foldSequences,
       }));
+      setExpandedPairGroups(new Set());
       setFilterBarOpen(false);
     }
   }, [currentPath]);
@@ -275,15 +277,60 @@ export function FileList({
     [entries]
   );
 
-  const pairingPreview = useMemo(() => pairRawAndJpegEntries(entries), [entries]);
+  const [metadataTick, setMetadataTick] = useState(0);
+  useEffect(() => {
+    return subscribeAnyPhotoMetadataUpdate(() => {
+      startTransition(() => {
+        setMetadataTick((tick) => tick + 1);
+      });
+    });
+  }, []);
+
+  const [expandedPairGroups, setExpandedPairGroups] = useState<Set<string>>(() => new Set());
+  const handleTogglePairExpand = useCallback((entry: FileEntry) => {
+    setExpandedPairGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(entry.path)) next.delete(entry.path);
+      else next.add(entry.path);
+      return next;
+    });
+  }, []);
+
+  const isStackingActive = folderFilter.pairRawJpeg || folderFilter.foldSequences;
+  const sequenceMetadataTick = folderFilter.foldSequences ? metadataTick : 0;
+  const pairingPreview = useMemo(() => {
+    void sequenceMetadataTick;
+    return pairRawAndJpegEntries(entries, {
+      foldSequences: folderFilter.foldSequences,
+      expandedPrimaryPaths: expandedPairGroups,
+      getCapturedTimestampMs: (entry) => {
+        const capturedAt = getCachedPhotoMetadata(entry)?.capturedAt;
+        if (!capturedAt) return null;
+        const normalized = capturedAt.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3");
+        const parsed = Date.parse(normalized);
+        return Number.isFinite(parsed) ? parsed : null;
+      },
+    });
+  }, [entries, folderFilter.foldSequences, expandedPairGroups, sequenceMetadataTick]);
   const pairedCompanionsByPath = useMemo(
     () =>
-      folderFilter.pairRawJpeg
+      isStackingActive
         ? pairingPreview.companionsByPrimaryPath
         : new Map<string, FileEntry[]>(),
-    [folderFilter.pairRawJpeg, pairingPreview.companionsByPrimaryPath]
+    [isStackingActive, pairingPreview.companionsByPrimaryPath]
   );
-  const displayBaseEntries = folderFilter.pairRawJpeg ? pairingPreview.entries : entries;
+  const pairedBadgesByPath = useMemo(
+    () => (isStackingActive ? pairingPreview.badgesByPrimaryPath : new Map<string, string>()),
+    [isStackingActive, pairingPreview.badgesByPrimaryPath]
+  );
+  const expandedMemberPrimaryPath = useMemo(
+    () =>
+      isStackingActive
+        ? pairingPreview.expandedMemberPrimaryPath
+        : new Map<string, string>(),
+    [isStackingActive, pairingPreview.expandedMemberPrimaryPath]
+  );
+  const displayBaseEntries = isStackingActive ? pairingPreview.entries : entries;
 
   const viewportPriorityPathsRef = useRef<string[]>([]);
   const [quickLookOpenFlag, setQuickLookOpenFlag] = useState(false);
@@ -304,15 +351,6 @@ export function FileList({
   );
 
   const cullingMap = usePhotoCulling(entries, needsCullingMap);
-  const [metadataTick, setMetadataTick] = useState(0);
-  useEffect(() => {
-    return subscribeAnyPhotoMetadataUpdate(() => {
-      startTransition(() => {
-        setMetadataTick((tick) => tick + 1);
-      });
-    });
-  }, []);
-
   const hasExifFilterActive = folderFilter.cameraModel !== null || folderFilter.lensModel !== null;
   const exifFilterTick = hasExifFilterActive ? metadataTick : 0;
 
@@ -637,7 +675,11 @@ export function FileList({
     }
   }, [viewMode, loading, selectedPath, fileToSelect, sortedEntries, setSelectedPath]);
 
-  // 4. 重命名
+  // 4. 重命名（折叠成组时同步重命名伴生 JPG/HIF/.xmp 侧车及序列帧）
+  const getLinkedCompanionsForRename = useCallback(
+    (path: string) => pairedCompanionsByPath.get(path) ?? [],
+    [pairedCompanionsByPath]
+  );
   const { handleStartRename, handleSubmitRename, handleCancelRename } = useFileRename({
     entries: selectionEntries,
     editingPath,
@@ -646,6 +688,7 @@ export function FileList({
     setEditValue,
     setSelectedPath,
     onRefresh: () => loadEntries(false),
+    getLinkedCompanions: getLinkedCompanionsForRename,
   });
 
   // 5. 文件操作（启用 RAW+JPG 配对时自动同步操作配对的伴随文件）
@@ -1803,7 +1846,7 @@ export function FileList({
               // Resolve paired companion (e.g. JPG stacked under ARW) to its visible primary entry.
               let targetPath = entry.path;
               if (
-                folderFilter.pairRawJpeg &&
+                isStackingActive &&
                 !sortedEntries.some((item) => item.path === targetPath)
               ) {
                 for (const [primaryPath, companions] of pairedCompanionsByPath) {
@@ -1828,6 +1871,7 @@ export function FileList({
                   setFolderFilter((current) => ({
                     ...DEFAULT_FOLDER_FILTER,
                     pairRawJpeg: current.pairRawJpeg,
+                    foldSequences: current.foldSequences,
                   }));
                   onNavigate(currentPath, targetPath);
                 }
@@ -1885,6 +1929,7 @@ export function FileList({
                 totalCount={displayBaseEntries.length}
                 filteredCount={filteredEntries.length}
                 pairCount={pairingPreview.pairCount}
+                sequenceCount={pairingPreview.sequenceCount}
                 cameraOptions={cameraOptions}
                 lensOptions={lensOptions}
                 burstGroupCount={burstGroupCount}
@@ -2075,7 +2120,12 @@ export function FileList({
                           onItemDoubleClick={handleOpen}
                           columnWidths={listColumnWidths}
                           columnVisibility={listColumnVisibility}
-                          pairedBadge={pairedCompanionsByPath.has(entry.path) ? "RAW+JPG" : null}
+                          pairedBadge={pairedBadgesByPath.get(entry.path) ?? null}
+                          isPairExpanded={expandedPairGroups.has(entry.path)}
+                          onTogglePairExpand={
+                            pairedBadgesByPath.has(entry.path) ? handleTogglePairExpand : undefined
+                          }
+                          isExpandedGroupMember={expandedMemberPrimaryPath.has(entry.path)}
                           depth={depth}
                           canExpand={canExpand}
                           isExpanded={isExpanded}
@@ -2212,9 +2262,14 @@ export function FileList({
                                   photoAnalysis={analysis}
                                   photoAnalysisEnabled={photoAnalysisEnabled}
                                   iconSize={iconSize}
-                                  pairedBadge={
-                                    pairedCompanionsByPath.has(entry.path) ? "RAW+JPG" : null
+                                  pairedBadge={pairedBadgesByPath.get(entry.path) ?? null}
+                                  isPairExpanded={expandedPairGroups.has(entry.path)}
+                                  onTogglePairExpand={
+                                    pairedBadgesByPath.has(entry.path)
+                                      ? handleTogglePairExpand
+                                      : undefined
                                   }
+                                  isExpandedGroupMember={expandedMemberPrimaryPath.has(entry.path)}
                                   isScrolling={gridIsScrolling}
                                   isInViewport={gridViewportPathSet.has(entry.path)}
                                   photoGroupColor={getPhotoGroupColor(analysis?.groupId ?? null)}

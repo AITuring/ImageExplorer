@@ -10,6 +10,7 @@ export interface FolderFilterState {
   sharpness: FolderSharpnessFilter;
   tagId: string | null;
   pairRawJpeg: boolean;
+  foldSequences: boolean;
   minRating: number;
   flag: FolderFlagFilter;
   cameraModel: string | null;
@@ -22,6 +23,7 @@ export const DEFAULT_FOLDER_FILTER: FolderFilterState = {
   sharpness: "all",
   tagId: null,
   pairRawJpeg: false,
+  foldSequences: false,
   minRating: 0,
   flag: "all",
   cameraModel: null,
@@ -30,6 +32,7 @@ export const DEFAULT_FOLDER_FILTER: FolderFilterState = {
 
 const RAW_EXTS = new Set([
   "arw",
+  "arq",
   "cr2",
   "cr3",
   "nef",
@@ -47,7 +50,7 @@ const RAW_EXTS = new Set([
   "dng",
 ]);
 
-const JPEG_EXTS = new Set(["jpg", "jpeg", "heic", "heif", "png", "webp"]);
+const JPEG_EXTS = new Set(["jpg", "jpeg", "hif", "heic", "heif", "png", "webp"]);
 const VIDEO_EXTS = new Set(["mp4", "mov", "mkv", "avi", "webm", "m4v", "mts"]);
 
 export interface FilterableFolderEntry {

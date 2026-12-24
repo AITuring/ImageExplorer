@@ -12,7 +12,7 @@
   "filter_placeholder": "筛选当前目录...",
   "filter_format": "按格式筛选",
   "filter_clear": "清除筛选",
-  "pair_raw_jpeg_hint": "合并同名 RAW 与 JPEG/HEIC，删除/移动/打标签时联动处理",
+  "pair_raw_jpeg_hint": "合并同名 ARW/JPG/HIF 与 .xmp 侧车，删除/移动/重命名/打标时联动处理",
   "compare_photos": "并排对比",
   "compare_title": "双图同步缩放对比",
   "compare_hint": "滚轮缩放、拖拽同步平移比对合焦细节；按 1–7 打标签",
@@ -141,5 +141,9 @@
   },
   "new_folder_with_items": "新建文件夹（含项目）",
   "confirm_delete_immediately_single": "确定要立即永久删除“{{name}}”吗？此操作不可撤销。",
-  "confirm_delete_immediately_multi": "确定要立即永久删除选中的 {{count}} 个项目吗？此操作不可撤销。"
+  "confirm_delete_immediately_multi": "确定要立即永久删除选中的 {{count}} 个项目吗？此操作不可撤销。",
+  "fold_sequences": "序列折叠",
+  "fold_sequences_hint": "自动折叠 Sony 像素位移（4/16 帧）与间隔 < 1.5s 的连拍/焦段包围组",
+  "expand_group_hint": "展开成组以单选其中的单个文件",
+  "collapse_group_hint": "收起成组为单卡"
 }
