@@ -1,15 +1,17 @@
 mod image_io;
 mod psd_writer;
 mod registration;
+mod seam_mask;
 
-use image_io::{make_synthetic_frame, try_load_image};
+use image_io::{make_synthetic_frame, try_load_image, DecodedImage};
 use psd_writer::{
     resolve_output_path, write_multilayer_psd_with_options, LayerFrame, PsdFormat, PsdWriteOptions,
 };
 use registration::{
-    apply_gain_factors, cosine_feather_weight, estimate_block_gain_factors,
-    estimate_pairwise_translation,
+    apply_gain_factors, estimate_block_gain_factors, estimate_pairwise_translation,
+    estimate_ransac_homography, warp_image_homography,
 };
+use seam_mask::{build_feathered_user_mask16, find_min_energy_vertical_seam};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -22,6 +24,7 @@ struct CliOptions {
     output_path: PathBuf,
     progress_json: bool,
     use_packbits: bool,
+    feather_px: usize,
     icc_path: Option<PathBuf>,
     inputs: Vec<PathBuf>,
 }
@@ -33,6 +36,7 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
     let mut output_path: Option<PathBuf> = None;
     let mut progress_json = false;
     let mut use_packbits = true;
+    let mut feather_px: usize = 24;
     let mut icc_path: Option<PathBuf> = None;
     let mut inputs = Vec::new();
 
@@ -72,6 +76,14 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
                 i += 1;
                 icc_path = Some(PathBuf::from(args.get(i).ok_or("Missing value for --icc")?));
             }
+            "--feather-px" => {
+                i += 1;
+                let raw = args.get(i).ok_or("Missing value for --feather-px")?;
+                feather_px = raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("Invalid --feather-px: {raw}"))?
+                    .clamp(8, 64);
+            }
             "--no-compress" => {
                 use_packbits = false;
             }
@@ -101,6 +113,7 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
         output_path,
         progress_json,
         use_packbits,
+        feather_px,
         icc_path,
         inputs,
     })
@@ -109,7 +122,7 @@ fn parse_args(args: &[String]) -> Result<CliOptions, String> {
 fn usage_text() -> &'static str {
     "Usage: stitch-cli --mode <homography|translation|cylindrical> --bit-depth <8|16> \
      --output-format <auto-psd|psd|psb> --output <path> [--icc <profile.icc>] \
-     [--no-compress] [--progress-json] <img_01> <img_02> ..."
+     [--feather-px <8..64>] [--no-compress] [--progress-json] <img_01> <img_02> ..."
 }
 
 fn emit_progress(
@@ -135,11 +148,26 @@ fn emit_progress(
     }
 }
 
-/// Loads real PPM/uncompressed-TIFF frames when readable, falling back to synthetic
-/// smoke-test frames otherwise, and applies linear feather blending in overlap zones.
-fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec<u16>, usize, f32) {
+struct PlacedFrame {
+    img: DecodedImage,
+    left: i32,
+    top: i32,
+    valid: Option<Vec<u8>>,
+}
+
+struct PipelineOutput {
+    canvas_w: u32,
+    canvas_h: u32,
+    layers: Vec<LayerFrame>,
+    composite: Vec<u16>,
+    loaded_count: usize,
+    homography_pairs: usize,
+    min_ncc: f32,
+}
+
+fn run_stitch_pipeline(inputs: &[PathBuf], mode: &str, feather_px: usize) -> PipelineOutput {
     let mut loaded_count = 0usize;
-    let mut decoded = Vec::with_capacity(inputs.len());
+    let mut decoded: Vec<DecodedImage> = Vec::with_capacity(inputs.len());
     for (idx, path) in inputs.iter().enumerate() {
         match try_load_image(path) {
             Ok(img) => {
@@ -152,39 +180,81 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
         }
     }
 
-    let mut positions: Vec<(i32, i32)> = vec![(0, 0)];
-    let mut min_conf = 1.0f32;
+    let mut placed: Vec<PlacedFrame> = Vec::with_capacity(decoded.len());
+    let mut homography_pairs = 0usize;
+    let mut min_ncc = 1.0f32;
 
-    for idx in 1..decoded.len() {
-        let align = estimate_pairwise_translation(&decoded[idx - 1], &decoded[idx]);
-        if align.confidence < min_conf {
-            min_conf = align.confidence;
-        }
-        // Only apply NCC shift when real correlation is present; otherwise fall back to clean overlap.
-        let (dx, dy) = if loaded_count >= 2 && align.confidence > 0.35 {
-            let gain = estimate_block_gain_factors(&decoded[idx - 1], &decoded[idx], align);
-            apply_gain_factors(&mut decoded[idx], gain);
-            (align.offset_x, align.offset_y)
-        } else {
-            let fallback_ov = (decoded[idx].width as i32 / 6).min(48);
-            ((decoded[idx - 1].width as i32 - fallback_ov).max(0), 0)
-        };
-        let (prev_x, prev_y) = positions[idx - 1];
-        positions.push((prev_x + dx, prev_y + dy));
+    let mut iter = decoded.into_iter();
+    if let Some(first) = iter.next() {
+        placed.push(PlacedFrame {
+            img: first,
+            left: 0,
+            top: 0,
+            valid: None,
+        });
     }
 
-    let min_x = positions.iter().map(|p| p.0).min().unwrap_or(0);
-    let min_y = positions.iter().map(|p| p.1).min().unwrap_or(0);
-    let max_x = positions
+    for mut next_img in iter {
+        let prev = placed.last().expect("at least one placed frame");
+        let mut aligned_frame: Option<PlacedFrame> = None;
+
+        if loaded_count >= 2 && mode == "homography" {
+            if let Some((h, _inliers)) = estimate_ransac_homography(&prev.img, &next_img) {
+                if let Some((w_top, w_left, mut warped, valid)) =
+                    warp_image_homography(&next_img, h)
+                {
+                    let approx = registration::AlignmentResult {
+                        offset_x: w_left,
+                        offset_y: w_top,
+                        confidence: 0.9,
+                    };
+                    let gain = estimate_block_gain_factors(&prev.img, &warped, approx);
+                    apply_gain_factors(&mut warped, gain);
+                    homography_pairs += 1;
+                    aligned_frame = Some(PlacedFrame {
+                        img: warped,
+                        left: prev.left + w_left,
+                        top: prev.top + w_top,
+                        valid: Some(valid),
+                    });
+                }
+            }
+        }
+
+        if aligned_frame.is_none() {
+            let align = estimate_pairwise_translation(&prev.img, &next_img);
+            if align.confidence < min_ncc {
+                min_ncc = align.confidence;
+            }
+            let (dx, dy) = if loaded_count >= 2 && align.confidence > 0.35 {
+                let gain = estimate_block_gain_factors(&prev.img, &next_img, align);
+                apply_gain_factors(&mut next_img, gain);
+                (align.offset_x, align.offset_y)
+            } else {
+                let fallback_ov = (next_img.width as i32 / 6).min(48);
+                ((prev.img.width as i32 - fallback_ov).max(0), 0)
+            };
+            aligned_frame = Some(PlacedFrame {
+                img: next_img,
+                left: prev.left + dx,
+                top: prev.top + dy,
+                valid: None,
+            });
+        }
+
+        placed.push(aligned_frame.unwrap());
+    }
+
+    let min_x = placed.iter().map(|p| p.left).min().unwrap_or(0);
+    let min_y = placed.iter().map(|p| p.top).min().unwrap_or(0);
+    let max_x = placed
         .iter()
-        .zip(decoded.iter())
-        .map(|(p, img)| p.0 + img.width as i32)
+        .map(|p| p.left + p.img.width as i32)
         .max()
         .unwrap_or(256);
-    let max_y = positions
+    let max_y = placed
         .iter()
-        .zip(decoded.iter())
-        .map(|(p, img)| p.1 + img.height as i32)
+        .map(|p| p.top + p.img.height as i32)
         .max()
         .unwrap_or(256);
 
@@ -192,51 +262,81 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
     let canvas_h = (max_y - min_y).max(1) as u32;
     let mut composite = vec![0u16; (canvas_w as usize) * (canvas_h as usize) * 3];
     let mut occupied = vec![false; (canvas_w as usize) * (canvas_h as usize)];
-    let mut layers: Vec<LayerFrame> = Vec::with_capacity(decoded.len());
+    let mut layers: Vec<LayerFrame> = Vec::with_capacity(placed.len());
 
-    for (idx, img) in decoded.into_iter().enumerate() {
+    for (idx, frame) in placed.into_iter().enumerate() {
         let name = inputs[idx]
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("frame")
             .to_string();
-        let left = positions[idx].0 - min_x;
-        let top = positions[idx].1 - min_y;
+        let left = frame.left - min_x;
+        let top = frame.top - min_y;
 
-        // Track overlap width on the left side for smooth raised-cosine feathering.
-        let mut overlap_w = 0u32;
+        let mut overlap_w = 0usize;
         if idx > 0 {
-            let prev_right = (positions[idx - 1].0 - min_x) + layers[idx - 1].width as i32;
+            let prev_layer = &layers[idx - 1];
+            let prev_right = prev_layer.left + prev_layer.width as i32;
             if prev_right > left {
-                overlap_w = (prev_right - left) as u32;
+                overlap_w = ((prev_right - left) as usize).min(frame.img.width as usize);
             }
         }
 
-        for y in 0..img.height {
-            for x in 0..img.width {
+        let mask16: Option<Vec<u16>> = if idx > 0 && overlap_w > 0 {
+            let seam = find_min_energy_vertical_seam(
+                &composite,
+                canvas_w as usize,
+                &frame.img.rgb16,
+                frame.img.width as usize,
+                frame.img.height as usize,
+                left.max(0) as usize,
+                top.max(0) as usize,
+                overlap_w,
+            );
+            Some(build_feathered_user_mask16(
+                frame.img.width as usize,
+                frame.img.height as usize,
+                &seam,
+                feather_px,
+                frame.valid.as_deref(),
+            ))
+        } else {
+            frame
+                .valid
+                .as_ref()
+                .map(|v| v.iter().map(|&b| if b > 0 { 65535 } else { 0 }).collect())
+        };
+
+        for y in 0..frame.img.height {
+            for x in 0..frame.img.width {
                 let dst_x = left + x as i32;
                 let dst_y = top + y as i32;
                 if dst_x < 0 || dst_y < 0 || dst_x >= canvas_w as i32 || dst_y >= canvas_h as i32 {
                     continue;
                 }
-                let src_off = ((y * img.width + x) * 3) as usize;
-                let pix_idx = (dst_y as usize) * (canvas_w as usize) + (dst_x as usize);
-                let dst_off = pix_idx * 3;
+                let src_pix = (y as usize) * (frame.img.width as usize) + (x as usize);
+                let src_off = src_pix * 3;
+                let dst_pix = (dst_y as usize) * (canvas_w as usize) + (dst_x as usize);
+                let dst_off = dst_pix * 3;
 
-                if idx > 0 && occupied[pix_idx] && overlap_w > 0 && x < overlap_w {
-                    let alpha = cosine_feather_weight((x as f32) / (overlap_w as f32));
+                let alpha = mask16
+                    .as_ref()
+                    .map(|m| m[src_pix] as f32 / 65535.0)
+                    .unwrap_or(1.0);
+
+                if occupied[dst_pix] {
                     let inv = 1.0 - alpha;
                     for c in 0..3 {
                         let blended = composite[dst_off + c] as f32 * inv
-                            + img.rgb16[src_off + c] as f32 * alpha;
+                            + frame.img.rgb16[src_off + c] as f32 * alpha;
                         composite[dst_off + c] = blended.round().clamp(0.0, 65535.0) as u16;
                     }
-                } else {
-                    composite[dst_off] = img.rgb16[src_off];
-                    composite[dst_off + 1] = img.rgb16[src_off + 1];
-                    composite[dst_off + 2] = img.rgb16[src_off + 2];
+                } else if alpha > 0.0 {
+                    composite[dst_off] = frame.img.rgb16[src_off];
+                    composite[dst_off + 1] = frame.img.rgb16[src_off + 1];
+                    composite[dst_off + 2] = frame.img.rgb16[src_off + 2];
+                    occupied[dst_pix] = true;
                 }
-                occupied[pix_idx] = true;
             }
         }
 
@@ -244,20 +344,22 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
             name,
             top,
             left,
-            width: img.width,
-            height: img.height,
-            rgb16: img.rgb16,
+            width: frame.img.width,
+            height: frame.img.height,
+            rgb16: frame.img.rgb16,
+            mask16,
         });
     }
 
-    (
+    PipelineOutput {
         canvas_w,
         canvas_h,
         layers,
         composite,
         loaded_count,
-        min_conf,
-    )
+        homography_pairs,
+        min_ncc,
+    }
 }
 
 fn main() {
@@ -295,16 +397,15 @@ fn main() {
         None,
     );
 
-    let (canvas_w, canvas_h, layers, composite, loaded_count, min_conf) =
-        build_feathered_layers(&opts.inputs);
+    let out = run_stitch_pipeline(&opts.inputs, &opts.mode, opts.feather_px);
 
     emit_progress(
         opts.progress_json,
         "features",
         30,
         &format!(
-            "Decoded {}/{} frames via zero-dep reader",
-            loaded_count,
+            "Decoded {}/{} frames (TIFF/LZW/PackBits/sips)",
+            out.loaded_count,
             opts.inputs.len()
         ),
         None,
@@ -315,15 +416,15 @@ fn main() {
         "aligning",
         55,
         &format!(
-            "Aligned {} layers (mode={}, min_ncc={:.2})",
-            layers.len(),
-            opts.mode,
-            min_conf
+            "Aligned {} layers (homography_pairs={}, min_ncc={:.2})",
+            out.layers.len(),
+            out.homography_pairs,
+            out.min_ncc
         ),
         None,
     );
 
-    let resolved_format = PsdFormat::resolve(&opts.output_format, canvas_w, canvas_h);
+    let resolved_format = PsdFormat::resolve(&opts.output_format, out.canvas_w, out.canvas_h);
     let final_output = resolve_output_path(
         &opts.output_path,
         resolved_format,
@@ -335,11 +436,18 @@ fn main() {
         opts.progress_json,
         "blending",
         75,
-        "Applying linear feather blend & building composite preview",
+        &format!(
+            "Generated min-energy seams & {}px feathered Photoshop User Masks",
+            opts.feather_px
+        ),
         None,
     );
 
-    let compression_label = if opts.use_packbits { "PackBits" } else { "Raw" };
+    let compression_label = if opts.use_packbits && opts.bit_depth == 8 {
+        "PackBits"
+    } else {
+        "Raw"
+    };
     emit_progress(
         opts.progress_json,
         "writing",
@@ -348,9 +456,9 @@ fn main() {
             "Writing {}-bit {} ({}x{}, {} layers, {})",
             opts.bit_depth,
             resolved_format.extension().to_uppercase(),
-            canvas_w,
-            canvas_h,
-            layers.len(),
+            out.canvas_w,
+            out.canvas_h,
+            out.layers.len(),
             compression_label
         ),
         Some(&final_output_str),
@@ -373,12 +481,12 @@ fn main() {
 
     if let Err(err) = write_multilayer_psd_with_options(
         &mut writer,
-        canvas_w,
-        canvas_h,
+        out.canvas_w,
+        out.canvas_h,
         opts.bit_depth,
         resolved_format,
-        &layers,
-        &composite,
+        &out.layers,
+        &out.composite,
         PsdWriteOptions {
             use_packbits: opts.use_packbits,
             icc_profile: icc_bytes.as_deref(),
@@ -408,7 +516,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_roadmap_cli_contract_with_icc_and_no_compress() {
+    fn parses_roadmap_cli_contract_with_icc_and_feather() {
         let args = vec![
             "stitch-cli",
             "--mode",
@@ -421,6 +529,8 @@ mod tests {
             "/tmp/scroll_aligned.psb",
             "--icc",
             "/System/Library/ColorSync/Profiles/Display P3.icc",
+            "--feather-px",
+            "32",
             "--no-compress",
             "--progress-json",
             "img_01.tif",
@@ -435,6 +545,7 @@ mod tests {
         assert_eq!(opts.mode, "homography");
         assert_eq!(opts.bit_depth, 16);
         assert_eq!(opts.output_format, "auto-psd");
+        assert_eq!(opts.feather_px, 32);
         assert!(!opts.use_packbits);
         assert!(opts.icc_path.is_some());
         assert!(opts.progress_json);

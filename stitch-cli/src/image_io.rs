@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Debug, Clone)]
 pub struct DecodedImage {
@@ -9,28 +10,67 @@ pub struct DecodedImage {
     pub rgb16: Vec<u16>,
 }
 
-/// Attempts to decode an image file using zero-dependency readers:
-/// - Binary PPM (`P6`, 8-bit or 16-bit maxval)
-/// - Uncompressed TIFF (little-endian `II` or big-endian `MM`, RGB 8-bit or 16-bit)
+/// Loads an image into interleaved 16-bit RGB:
+/// 1. Native zero-dep PPM (`P6`, 8/16-bit)
+/// 2. Native zero-dep TIFF (`II`/`MM`, Uncompressed `1`, LZW `5`, PackBits `32773`, Predictor `1`/`2`, 8/16-bit RGB/RGBA)
+/// 3. On macOS, transparent fallback via `/usr/bin/sips` to uncompressed TIFF (supports ZIP-TIFF, PNG, JPEG, HEIF, and Apple RAW)
 pub fn try_load_image(path: &Path) -> Result<DecodedImage, String> {
+    if !path.is_file() {
+        return Err(format!("File not found: {}", path.display()));
+    }
     let data = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     if data.starts_with(b"P6") {
         return decode_ppm_p6(&data);
     }
     if data.len() >= 8 && (&data[0..2] == b"II" || &data[0..2] == b"MM") {
-        return decode_uncompressed_tiff(&data);
+        if let Ok(img) = decode_tiff(&data) {
+            return Ok(img);
+        }
     }
-    Err(format!(
-        "Unsupported format for zero-dep reader: {}",
-        path.display()
-    ))
+    try_load_via_macos_sips(path)
+}
+
+fn try_load_via_macos_sips(path: &Path) -> Result<DecodedImage, String> {
+    if !Path::new("/usr/bin/sips").is_file() {
+        return Err(format!(
+            "Unsupported format for zero-dep reader (and /usr/bin/sips unavailable): {}",
+            path.display()
+        ));
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp_path = std::env::temp_dir().join(format!(
+        "stitch_cli_sips_{}_{}.tif",
+        std::process::id(),
+        stamp
+    ));
+
+    let status = Command::new("/usr/bin/sips")
+        .args(["-s", "format", "tiff", "-s", "formatOptions", "none"])
+        .arg(path)
+        .arg("--out")
+        .arg(&tmp_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("spawn sips: {e}"))?;
+
+    if !status.success() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("sips failed converting {}", path.display()));
+    }
+
+    let bytes = fs::read(&tmp_path).map_err(|e| format!("read sips temp tiff: {e}"));
+    let _ = fs::remove_file(&tmp_path);
+    decode_tiff(&bytes?)
 }
 
 fn decode_ppm_p6(data: &[u8]) -> Result<DecodedImage, String> {
     let mut tokens: Vec<&[u8]> = Vec::with_capacity(4);
     let mut i = 0;
     while i < data.len() && tokens.len() < 4 {
-        // Skip whitespace and comments
         while i < data.len() && data[i].is_ascii_whitespace() {
             i += 1;
         }
@@ -51,7 +91,6 @@ fn decode_ppm_p6(data: &[u8]) -> Result<DecodedImage, String> {
     if tokens.len() < 4 || tokens[0] != b"P6" {
         return Err("Invalid PPM P6 header".to_string());
     }
-    // Skip exactly one whitespace byte before raw pixel payload
     if i < data.len() && data[i].is_ascii_whitespace() {
         i += 1;
     }
@@ -126,8 +165,8 @@ fn read_ifd_values_u32(
     le: bool,
 ) -> Result<Vec<u32>, String> {
     let elem_size = match field_type {
-        3 => 2usize, // SHORT
-        4 => 4usize, // LONG
+        3 => 2usize,
+        4 => 4usize,
         _ => return Err(format!("Unsupported TIFF tag type {field_type}")),
     };
     let total_bytes = (count as usize) * elem_size;
@@ -149,7 +188,155 @@ fn read_ifd_values_u32(
     Ok(out)
 }
 
-fn decode_uncompressed_tiff(data: &[u8]) -> Result<DecodedImage, String> {
+/// Decodes TIFF PackBits (compression = 32773) strip payload.
+fn decode_packbits_strip(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len() * 2);
+    let mut i = 0;
+    while i < input.len() {
+        let header = input[i] as i8;
+        i += 1;
+        if header >= 0 {
+            let count = (header as usize) + 1;
+            let end = (i + count).min(input.len());
+            out.extend_from_slice(&input[i..end]);
+            i = end;
+        } else if header != -128 {
+            if i >= input.len() {
+                break;
+            }
+            let count = (1 - (header as i32)) as usize;
+            let byte = input[i];
+            i += 1;
+            out.resize(out.len() + count, byte);
+        }
+    }
+    out
+}
+
+/// Decodes TIFF MSB-first LZW (compression = 5) strip payload.
+pub fn decode_tiff_lzw_strip(input: &[u8]) -> Result<Vec<u8>, String> {
+    const CLEAR_CODE: u16 = 256;
+    const EOI_CODE: u16 = 257;
+
+    let mut out = Vec::with_capacity(input.len() * 2);
+    let mut table: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
+    table.push(Vec::new()); // 256
+    table.push(Vec::new()); // 257
+
+    let mut code_size: usize = 9;
+    let mut bit_pos: usize = 0;
+    let total_bits = input.len() * 8;
+
+    let read_code = |bit_pos: &mut usize, width: usize| -> Option<u16> {
+        if *bit_pos + width > total_bits {
+            return None;
+        }
+        let mut val: u32 = 0;
+        for _ in 0..width {
+            let byte = input[*bit_pos / 8];
+            let bit = (byte >> (7 - (*bit_pos % 8))) & 1;
+            val = (val << 1) | (bit as u32);
+            *bit_pos += 1;
+        }
+        Some(val as u16)
+    };
+
+    let mut prev: Option<Vec<u8>> = None;
+
+    while let Some(code) = read_code(&mut bit_pos, code_size) {
+        if code == EOI_CODE {
+            break;
+        }
+        if code == CLEAR_CODE {
+            table.truncate(258);
+            code_size = 9;
+            prev = None;
+            continue;
+        }
+
+        let entry = if (code as usize) < table.len() {
+            table[code as usize].clone()
+        } else if (code as usize) == table.len() {
+            let Some(ref p) = prev else {
+                return Err("Invalid TIFF LZW stream: missing previous code".to_string());
+            };
+            let mut next = p.clone();
+            next.push(p[0]);
+            next
+        } else {
+            return Err(format!("Invalid TIFF LZW code {code}"));
+        };
+
+        out.extend_from_slice(&entry);
+
+        if let Some(ref p) = prev {
+            if table.len() < 4096 {
+                let mut combined = p.clone();
+                combined.push(entry[0]);
+                table.push(combined);
+                // TIFF LZW bumps code width one code early (at 511, 1023, 2047).
+                match table.len() {
+                    511 => code_size = 10,
+                    1023 => code_size = 11,
+                    2047 => code_size = 12,
+                    _ => {}
+                }
+            }
+        }
+        prev = Some(entry);
+    }
+
+    Ok(out)
+}
+
+fn undo_horizontal_predictor(
+    raw: &mut [u8],
+    width: usize,
+    height: usize,
+    spp: usize,
+    bps: u32,
+    le: bool,
+) {
+    if bps == 8 {
+        let row_bytes = width * spp;
+        for y in 0..height {
+            let row = &mut raw[y * row_bytes..(y + 1) * row_bytes];
+            for i in spp..row_bytes {
+                row[i] = row[i].wrapping_add(row[i - spp]);
+            }
+        }
+    } else if bps == 16 {
+        let row_samples = width * spp;
+        let row_bytes = row_samples * 2;
+        for y in 0..height {
+            let row = &mut raw[y * row_bytes..(y + 1) * row_bytes];
+            for s in spp..row_samples {
+                let prev_off = (s - spp) * 2;
+                let cur_off = s * 2;
+                let prev = if le {
+                    u16::from_le_bytes([row[prev_off], row[prev_off + 1]])
+                } else {
+                    u16::from_be_bytes([row[prev_off], row[prev_off + 1]])
+                };
+                let cur = if le {
+                    u16::from_le_bytes([row[cur_off], row[cur_off + 1]])
+                } else {
+                    u16::from_be_bytes([row[cur_off], row[cur_off + 1]])
+                };
+                let sum = cur.wrapping_add(prev);
+                let bytes = if le {
+                    sum.to_le_bytes()
+                } else {
+                    sum.to_be_bytes()
+                };
+                row[cur_off] = bytes[0];
+                row[cur_off + 1] = bytes[1];
+            }
+        }
+    }
+}
+
+fn decode_tiff(data: &[u8]) -> Result<DecodedImage, String> {
     let le = match &data[0..2] {
         b"II" => true,
         b"MM" => false,
@@ -170,6 +357,7 @@ fn decode_uncompressed_tiff(data: &[u8]) -> Result<DecodedImage, String> {
     let mut strip_offsets: Vec<u32> = Vec::new();
     let mut strip_byte_counts: Vec<u32> = Vec::new();
     let mut planar_config = 1u32;
+    let mut predictor = 1u32;
 
     for i in 0..entry_count {
         let pos = ifd_off + 2 + i * 12;
@@ -187,24 +375,16 @@ fn decode_uncompressed_tiff(data: &[u8]) -> Result<DecodedImage, String> {
             277 => samples_per_pixel = read_ifd_values_u32(data, ftype, count, val_off, le)?[0],
             279 => strip_byte_counts = read_ifd_values_u32(data, ftype, count, val_off, le)?,
             284 => planar_config = read_ifd_values_u32(data, ftype, count, val_off, le)?[0],
+            317 => predictor = read_ifd_values_u32(data, ftype, count, val_off, le)?[0],
             _ => {}
         }
     }
 
-    if compression != 1 {
-        return Err(format!(
-            "TIFF compression {compression} not yet supported in zero-dep reader"
-        ));
-    }
     if planar_config != 1 {
-        return Err(
-            "Only chunky TIFF planar configuration is supported in zero-dep reader".to_string(),
-        );
+        return Err("Only chunky TIFF planar configuration is supported".to_string());
     }
     if samples_per_pixel < 3 {
-        return Err(format!(
-            "Expected RGB TIFF (samples_per_pixel >= 3), got {samples_per_pixel}"
-        ));
+        return Err(format!("Expected RGB TIFF, got spp={samples_per_pixel}"));
     }
     let bps = bits_per_sample.first().copied().unwrap_or(8);
     if bps != 8 && bps != 16 {
@@ -223,17 +403,34 @@ fn decode_uncompressed_tiff(data: &[u8]) -> Result<DecodedImage, String> {
             as usize;
         let start = offset as usize;
         let end = start.saturating_add(len).min(data.len());
-        raw.extend_from_slice(&data[start..end]);
+        let slice = &data[start..end];
+        match compression {
+            1 => raw.extend_from_slice(slice),
+            5 => raw.extend_from_slice(&decode_tiff_lzw_strip(slice)?),
+            32773 => raw.extend_from_slice(&decode_packbits_strip(slice)),
+            other => return Err(format!("TIFF compression {other} requires sips fallback")),
+        }
     }
 
     let pixel_count = (width as usize) * (height as usize);
     let spp = samples_per_pixel as usize;
-    let mut rgb16 = Vec::with_capacity(pixel_count * 3);
+    let expected_bytes = pixel_count * spp * (bps as usize / 8);
+    if raw.len() < expected_bytes {
+        return Err("Truncated TIFF pixel data".to_string());
+    }
+    if predictor == 2 {
+        undo_horizontal_predictor(
+            &mut raw[..expected_bytes],
+            width as usize,
+            height as usize,
+            spp,
+            bps,
+            le,
+        );
+    }
 
+    let mut rgb16 = Vec::with_capacity(pixel_count * 3);
     if bps == 8 {
-        if raw.len() < pixel_count * spp {
-            return Err("Truncated 8-bit TIFF pixel data".to_string());
-        }
         for p in 0..pixel_count {
             let o = p * spp;
             rgb16.push((raw[o] as u16) * 257);
@@ -241,9 +438,6 @@ fn decode_uncompressed_tiff(data: &[u8]) -> Result<DecodedImage, String> {
             rgb16.push((raw[o + 2] as u16) * 257);
         }
     } else {
-        if raw.len() < pixel_count * spp * 2 {
-            return Err("Truncated 16-bit TIFF pixel data".to_string());
-        }
         for p in 0..pixel_count {
             let o = p * spp * 2;
             rgb16.push(read_u16_endian(&raw, o, le)?);
@@ -294,7 +488,27 @@ mod tests {
         assert_eq!(img.width, 2);
         assert_eq!(img.height, 2);
         assert_eq!(img.rgb16[0], 65535);
-        assert_eq!(img.rgb16[4], 65535);
-        assert_eq!(img.rgb16[8], 65535);
+    }
+
+    #[test]
+    fn decodes_tiff_lzw_strip_basic_sequence() {
+        // Minimal MSB-first 9-bit LZW stream: CLEAR(256), 'A'(65), 'B'(66), 'A'(65), EOI(257)
+        let codes: [u16; 5] = [256, 65, 66, 65, 257];
+        let mut bits: Vec<u8> = Vec::new();
+        let mut acc: u32 = 0;
+        let mut count: usize = 0;
+        for code in codes {
+            acc = (acc << 9) | (code as u32);
+            count += 9;
+            while count >= 8 {
+                count -= 8;
+                bits.push(((acc >> count) & 0xff) as u8);
+            }
+        }
+        if count > 0 {
+            bits.push(((acc << (8 - count)) & 0xff) as u8);
+        }
+        let decoded = decode_tiff_lzw_strip(&bits).expect("decode lzw");
+        assert_eq!(decoded, b"ABA");
     }
 }

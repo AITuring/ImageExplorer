@@ -57,6 +57,8 @@ pub struct LayerFrame {
     pub height: u32,
     /// Interleaved RGB pixels (length = width * height * 3), normalized to 16-bit samples.
     pub rgb16: Vec<u16>,
+    /// Optional feathered Photoshop User Mask (length = width * height, 0..=65535).
+    pub mask16: Option<Vec<u16>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -261,7 +263,7 @@ pub fn write_multilayer_psd_with_options<W: Write>(
     let layer_count = layers.len() as i16;
     write_i16_be_vec(&mut layer_info, layer_count);
 
-    let mut channel_payloads: Vec<Vec<Vec<u8>>> = Vec::with_capacity(layers.len());
+    let mut channel_payloads: Vec<Vec<(i16, Vec<u8>)>> = Vec::with_capacity(layers.len());
 
     for layer in layers {
         let pixel_count = (layer.width as usize) * (layer.height as usize);
@@ -274,32 +276,61 @@ pub fn write_multilayer_psd_with_options<W: Write>(
             b.push(chunk[2]);
         }
 
-        let channels = vec![
-            encode_channel_plane(
-                &r,
-                layer.width as usize,
-                layer.height as usize,
-                depth,
-                is_psb,
-                effective_packbits,
+        let mut channels: Vec<(i16, Vec<u8>)> = vec![
+            (
+                0,
+                encode_channel_plane(
+                    &r,
+                    layer.width as usize,
+                    layer.height as usize,
+                    depth,
+                    is_psb,
+                    effective_packbits,
+                ),
             ),
-            encode_channel_plane(
-                &g,
-                layer.width as usize,
-                layer.height as usize,
-                depth,
-                is_psb,
-                effective_packbits,
+            (
+                1,
+                encode_channel_plane(
+                    &g,
+                    layer.width as usize,
+                    layer.height as usize,
+                    depth,
+                    is_psb,
+                    effective_packbits,
+                ),
             ),
-            encode_channel_plane(
-                &b,
-                layer.width as usize,
-                layer.height as usize,
-                depth,
-                is_psb,
-                effective_packbits,
+            (
+                2,
+                encode_channel_plane(
+                    &b,
+                    layer.width as usize,
+                    layer.height as usize,
+                    depth,
+                    is_psb,
+                    effective_packbits,
+                ),
             ),
         ];
+
+        let has_mask = layer
+            .mask16
+            .as_ref()
+            .is_some_and(|m| m.len() == pixel_count);
+        if let Some(ref mask) = layer.mask16 {
+            if mask.len() == pixel_count {
+                channels.push((
+                    -2,
+                    encode_channel_plane(
+                        mask,
+                        layer.width as usize,
+                        layer.height as usize,
+                        depth,
+                        is_psb,
+                        effective_packbits,
+                    ),
+                ));
+            }
+        }
 
         let bottom = layer.top + layer.height as i32;
         let right = layer.left + layer.width as i32;
@@ -308,10 +339,10 @@ pub fn write_multilayer_psd_with_options<W: Write>(
         layer_info.extend_from_slice(&layer.left.to_be_bytes());
         layer_info.extend_from_slice(&bottom.to_be_bytes());
         layer_info.extend_from_slice(&right.to_be_bytes());
-        layer_info.extend_from_slice(&3u16.to_be_bytes());
+        layer_info.extend_from_slice(&(channels.len() as u16).to_be_bytes());
 
-        for (idx, payload) in channels.iter().enumerate() {
-            layer_info.extend_from_slice(&(idx as i16).to_be_bytes());
+        for (channel_id, payload) in &channels {
+            layer_info.extend_from_slice(&channel_id.to_be_bytes());
             if is_psb {
                 layer_info.extend_from_slice(&(payload.len() as u64).to_be_bytes());
             } else {
@@ -327,7 +358,19 @@ pub fn write_multilayer_psd_with_options<W: Write>(
         layer_info.push(0);
 
         let mut extra = Vec::new();
-        extra.extend_from_slice(&0u32.to_be_bytes());
+        if has_mask {
+            // 20-byte Photoshop Layer Mask Data block
+            extra.extend_from_slice(&20u32.to_be_bytes());
+            extra.extend_from_slice(&layer.top.to_be_bytes());
+            extra.extend_from_slice(&layer.left.to_be_bytes());
+            extra.extend_from_slice(&bottom.to_be_bytes());
+            extra.extend_from_slice(&right.to_be_bytes());
+            extra.push(0); // Default color outside mask rect = hidden
+            extra.push(0); // Flags = enabled, canvas-relative
+            extra.extend_from_slice(&[0u8, 0u8]); // Padding
+        } else {
+            extra.extend_from_slice(&0u32.to_be_bytes());
+        }
         extra.extend_from_slice(&0u32.to_be_bytes());
         write_pascal_string_padded(&mut extra, &layer.name, 4);
 
@@ -338,7 +381,7 @@ pub fn write_multilayer_psd_with_options<W: Write>(
     }
 
     for channels in channel_payloads {
-        for payload in channels {
+        for (_id, payload) in channels {
             layer_info.extend_from_slice(&payload);
         }
     }
@@ -474,6 +517,7 @@ mod tests {
             width: 4,
             height: 2,
             rgb16: vec![65535u16; 4 * 2 * 3],
+            mask16: Some(vec![65535u16; 4 * 2]),
         };
         let fake_icc = b"FAKE_ICC_PROFILE_BYTES";
         let mut out = Vec::new();
