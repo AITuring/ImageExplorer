@@ -12,7 +12,6 @@ import {
   Music,
   Settings,
   HardDrive,
-  Trash2,
   Star,
   Clock3,
   X,
@@ -27,7 +26,6 @@ import { AppContextMenu } from "@/components/AppContextMenu";
 import { SmartIcon } from "@/components/SmartIcon";
 import { filterHiddenEntries } from "@/utils/file";
 import { useSetting } from "@/hooks/useSetting";
-import { useTrashDialog } from "@/stores/trashDialog";
 import { getLocationName, useLocations } from "@/stores/locations";
 import { useSmartFolders } from "@/stores/smartFolders";
 import { buildSpotlightSmartPath } from "@/lib/smartFolders";
@@ -445,7 +443,6 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
   const { t } = useTranslation();
   const { addTab } = useTabs();
   const handleOpenInNewTab = useCallback((path: string) => addTab(path), [addTab]);
-  const setTrashOpen = useTrashDialog((state) => state.setOpen);
   const favorites = useLocations((state) => state.favorites);
   const recentLocations = useLocations((state) => state.recentLocations);
   const hiddenSidebarPaths = useLocations((state) => state.hiddenSidebarPaths);
@@ -1131,32 +1128,22 @@ export function Sidebar({ onNavigate, currentPath }: SidebarProps) {
         )}
       </div>
 
-      {/* 底部液态玻璃功能坞：废纸篓 & 设置 */}
+      {/* 底部液态玻璃功能坞：设置 */}
       <div className={`finder-sidebar-footer shrink-0 ${isSidebarCollapsed ? "hidden" : ""}`}>
-        <div className="grid grid-cols-[1.2fr_1fr] gap-1">
-          <button
-            className="finder-sidebar-footer-btn text-muted-foreground hover:text-foreground flex h-8 min-w-0 items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium whitespace-nowrap"
-            onClick={() => setTrashOpen(true)}
-            aria-label={t("trash.title")}
-          >
-            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t("trash.title")}</span>
-          </button>
-          <button
-            className="finder-sidebar-footer-btn text-muted-foreground hover:text-foreground flex h-8 min-w-0 items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium whitespace-nowrap"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsSettingsOpen(true);
-            }}
-          >
-            <SmartIcon
-              icon={Settings}
-              className="h-3.5 w-3.5 shrink-0"
-              sysIcon={{ type: "path" as const, value: "/System/Applications/System Settings.app" }}
-            />
-            <span className="truncate">{t("settings.title")}</span>
-          </button>
-        </div>
+        <button
+          className="finder-sidebar-footer-btn text-muted-foreground hover:text-foreground flex h-8 w-full min-w-0 items-center justify-center gap-1.5 px-2 text-[11.5px] font-medium whitespace-nowrap"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsSettingsOpen(true);
+          }}
+        >
+          <SmartIcon
+            icon={Settings}
+            className="h-3.5 w-3.5 shrink-0"
+            sysIcon={{ type: "path" as const, value: "/System/Applications/System Settings.app" }}
+          />
+          <span className="truncate">{t("settings.title")}</span>
+        </button>
       </div>
 
       {isSettingsOpen && (
