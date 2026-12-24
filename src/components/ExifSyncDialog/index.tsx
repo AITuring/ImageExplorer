@@ -13,11 +13,13 @@ import {
   Loader2,
   MapPin,
   RefreshCw,
+  Search,
   Sliders,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { GpsMapPicker } from "./GpsMapPicker";
 import { useExifSyncDialog } from "@/stores/exifSyncDialog";
 import { buildFileThumbnailUrl } from "@/lib/iconCache";
 import { invalidateCache } from "@/lib/entriesCache";
@@ -39,6 +41,16 @@ import {
 
 type SyncMode = "sync_reference" | "auto_match" | "manual_global";
 type AuditFilter = "all" | "missing_exif" | "missing_gps";
+
+interface PlaceSearchResult {
+  name: string;
+  city: string;
+  district: string;
+  address: string;
+  countryCode: string;
+  latitude: number;
+  longitude: number;
+}
 
 const PRESETS_STORAGE_KEY = "imageexplorer.exifSyncPresets.v1";
 
@@ -134,7 +146,15 @@ export function ExifSyncDialog() {
 
   const [fields, setFields] = useState<ExifFields>(EMPTY_EXIF_FIELDS);
   const [gpsPasteInput, setGpsPasteInput] = useState("");
-  const [gpsPasteStatus, setGpsPasteStatus] = useState<"idle" | "ok" | "invalid">("idle");
+  const [selectedPlaceLabel, setSelectedPlaceLabel] = useState<string | null>(null);
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [placeSearching, setPlaceSearching] = useState(false);
+  const [placeSearchError, setPlaceSearchError] = useState<string | null>(null);
+  const [placeDropdownOpen, setPlaceDropdownOpen] = useState(false);
+
+  const placeSearchTokenRef = useRef(0);
+  const placeSearchTimerRef = useRef<number | null>(null);
+  const placeBoxRef = useRef<HTMLDivElement | null>(null);
 
   const [toggles, setToggles] = useState<ExifFieldToggles>({
     time: true,
@@ -168,11 +188,13 @@ export function ExifSyncDialog() {
       setReferenceExternalName(externalName);
       if (normalized.latitude !== null && normalized.longitude !== null) {
         setGpsPasteInput(`${normalized.latitude.toFixed(6)}, ${normalized.longitude.toFixed(6)}`);
-        setGpsPasteStatus("ok");
       } else {
         setGpsPasteInput("");
-        setGpsPasteStatus("idle");
       }
+      setSelectedPlaceLabel(null);
+      setPlaceResults([]);
+      setPlaceDropdownOpen(false);
+      setPlaceSearchError(null);
     },
     []
   );
@@ -230,7 +252,10 @@ export function ExifSyncDialog() {
             setReferencePath("");
             setReferenceExternalName(null);
             setGpsPasteInput("");
-            setGpsPasteStatus("idle");
+            setSelectedPlaceLabel(null);
+            setPlaceResults([]);
+            setPlaceDropdownOpen(false);
+            setPlaceSearchError(null);
             setMode("manual_global");
           }
         }
@@ -249,7 +274,7 @@ export function ExifSyncDialog() {
   useEffect(() => {
     if (!isOpen || !directory) return;
     const timer = window.setTimeout(() => {
-      const initialScopeSelected = selectedEntryPaths.length > 1;
+      const initialScopeSelected = selectedEntryPaths.length > 0;
       setScopeSelectedOnly(initialScopeSelected);
       setApplyResult(null);
       setFilter("all");
@@ -365,23 +390,114 @@ export function ExifSyncDialog() {
     }
   }, [applyReferenceFields, t]);
 
-  const handleGpsPasteChange = useCallback((value: string) => {
-    setGpsPasteInput(value);
-    if (!value.trim()) {
-      setGpsPasteStatus("idle");
+  const runPlaceSearch = useCallback(async (rawQuery: string) => {
+    const query = rawQuery.trim();
+    if (!query) {
+      setPlaceResults([]);
+      setPlaceDropdownOpen(false);
+      setPlaceSearchError(null);
       return;
     }
-    const parsed = parseGpsCoordinatePair(value);
-    if (parsed) {
-      setFields((prev) => ({
-        ...prev,
-        latitude: parsed.latitude,
-        longitude: parsed.longitude,
-      }));
-      setGpsPasteStatus("ok");
-    } else {
-      setGpsPasteStatus("invalid");
+    placeSearchTokenRef.current += 1;
+    const token = placeSearchTokenRef.current;
+    setPlaceSearching(true);
+    setPlaceSearchError(null);
+    setPlaceDropdownOpen(true);
+    try {
+      const results = await invoke<PlaceSearchResult[]>("search_places", { query });
+      if (placeSearchTokenRef.current !== token) return;
+      setPlaceResults(Array.isArray(results) ? results : []);
+    } catch (err) {
+      if (placeSearchTokenRef.current !== token) return;
+      setPlaceResults([]);
+      setPlaceSearchError(typeof err === "string" ? err : String(err));
+    } finally {
+      if (placeSearchTokenRef.current === token) {
+        setPlaceSearching(false);
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (placeSearchTimerRef.current !== null) {
+        window.clearTimeout(placeSearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!placeDropdownOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (placeBoxRef.current && !placeBoxRef.current.contains(e.target as Node)) {
+        setPlaceDropdownOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, [placeDropdownOpen]);
+
+  const handleGpsPasteChange = useCallback(
+    (value: string) => {
+      setGpsPasteInput(value);
+      setPlaceSearchError(null);
+      if (placeSearchTimerRef.current !== null) {
+        window.clearTimeout(placeSearchTimerRef.current);
+        placeSearchTimerRef.current = null;
+      }
+
+      const trimmed = value.trim();
+      if (!trimmed) {
+        placeSearchTokenRef.current += 1;
+        setPlaceSearching(false);
+        setPlaceResults([]);
+        setPlaceDropdownOpen(false);
+        return;
+      }
+
+      const parsed = parseGpsCoordinatePair(trimmed);
+      if (parsed) {
+        placeSearchTokenRef.current += 1;
+        setPlaceSearching(false);
+        setPlaceResults([]);
+        setPlaceDropdownOpen(false);
+        setSelectedPlaceLabel(null);
+        setFields((prev) => ({
+          ...prev,
+          latitude: parsed.latitude,
+          longitude: parsed.longitude,
+        }));
+        return;
+      }
+
+      placeSearchTimerRef.current = window.setTimeout(() => {
+        void runPlaceSearch(trimmed);
+      }, 320);
+    },
+    [runPlaceSearch]
+  );
+
+  const handleSelectPlaceCandidate = useCallback((place: PlaceSearchResult) => {
+    setFields((prev) => ({
+      ...prev,
+      latitude: place.latitude,
+      longitude: place.longitude,
+    }));
+    setGpsPasteInput(place.name);
+    setSelectedPlaceLabel(place.name);
+    setPlaceDropdownOpen(false);
+    setPlaceSearchError(null);
+  }, []);
+
+  const handleMapPickLocation = useCallback((lat: number, lon: number) => {
+    setFields((prev) => ({
+      ...prev,
+      latitude: lat,
+      longitude: lon,
+    }));
+    setSelectedPlaceLabel(null);
+    setGpsPasteInput(`${lat.toFixed(6)}, ${lon.toFixed(6)}`);
+    setPlaceDropdownOpen(false);
   }, []);
 
   const handleSavePreset = useCallback(() => {
@@ -415,11 +531,12 @@ export function ExifSyncDialog() {
     setFields(normalized);
     if (normalized.latitude !== null && normalized.longitude !== null) {
       setGpsPasteInput(`${normalized.latitude.toFixed(6)}, ${normalized.longitude.toFixed(6)}`);
-      setGpsPasteStatus("ok");
     } else {
       setGpsPasteInput("");
-      setGpsPasteStatus("idle");
     }
+    setSelectedPlaceLabel(null);
+    setPlaceResults([]);
+    setPlaceDropdownOpen(false);
   }, []);
 
   const handleSelectAllWritable = useCallback(() => {
@@ -470,10 +587,6 @@ export function ExifSyncDialog() {
     }
 
     checkedWritablePhotos.forEach((photo, index) => {
-      // Skip writing a photo onto itself when it is the active reference
-      if (mode === "sync_reference" && photo.path === referencePath && !overwriteExisting) {
-        return;
-      }
       const offset = incrementSeconds ? index : 0;
       const patch = buildExifPatchFromFields(photo.path, fields, toggles, offset);
       if (hasAnyPatchValue(patch)) {
@@ -481,16 +594,7 @@ export function ExifSyncDialog() {
       }
     });
     return items;
-  }, [
-    checkedWritablePhotos,
-    fields,
-    incrementSeconds,
-    mode,
-    overwriteExisting,
-    photoByPath,
-    referencePath,
-    toggles,
-  ]);
+  }, [checkedWritablePhotos, fields, incrementSeconds, mode, photoByPath, toggles]);
 
   const handleApplySync = useCallback(async () => {
     if (patchesToApply.length === 0 || applying) return;
@@ -536,7 +640,7 @@ export function ExifSyncDialog() {
         }
       }}
     >
-      <div className="bg-background border-border text-foreground flex h-[min(820px,92vh)] w-[min(1200px,96vw)] flex-col overflow-hidden rounded-xl border shadow-2xl">
+      <div className="bg-background border-border text-foreground flex h-[min(820px,92vh)] w-[min(1280px,96vw)] flex-col overflow-hidden rounded-xl border shadow-2xl">
         {/* Header */}
         <div className="border-border flex items-center justify-between gap-3 border-b px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -610,7 +714,7 @@ export function ExifSyncDialog() {
         {/* Main 2-column Workbench */}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Left Panel: Mode + Fields + Write Options */}
-          <div className="border-border flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-b p-4 md:w-[410px] md:border-r md:border-b-0">
+          <div className="border-border flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-b p-4 md:w-[490px] md:border-r md:border-b-0">
             {/* Mode Tabs */}
             <div className="bg-muted/70 grid grid-cols-3 gap-1 rounded-lg p-1 text-xs">
               <button
@@ -1003,20 +1107,26 @@ export function ExifSyncDialog() {
 
                 {/* GPS */}
                 <div
-                  className={`space-y-1.5 ${toggles.gps ? "" : "pointer-events-none opacity-45"}`}
+                  ref={placeBoxRef}
+                  className={`space-y-2 ${toggles.gps ? "" : "pointer-events-none opacity-45"}`}
                 >
                   <div className="flex items-center justify-between">
                     <label className="text-muted-foreground flex items-center gap-1 font-medium">
                       <MapPin className="h-3 w-3" />
                       <span>{t("exifSync.gpsCoordinates", "GPS 经纬度")}</span>
                     </label>
-                    {(fields.latitude !== null || fields.longitude !== null) && (
+                    {(fields.latitude !== null ||
+                      fields.longitude !== null ||
+                      gpsPasteInput.trim().length > 0) && (
                       <button
                         type="button"
                         onClick={() => {
                           setFields((prev) => ({ ...prev, latitude: null, longitude: null }));
                           setGpsPasteInput("");
-                          setGpsPasteStatus("idle");
+                          setSelectedPlaceLabel(null);
+                          setPlaceResults([]);
+                          setPlaceDropdownOpen(false);
+                          setPlaceSearchError(null);
                         }}
                         className="text-muted-foreground hover:text-destructive text-[11px]"
                       >
@@ -1024,59 +1134,167 @@ export function ExifSyncDialog() {
                       </button>
                     )}
                   </div>
-                  <input
-                    type="text"
-                    value={gpsPasteInput}
-                    onChange={(e) => handleGpsPasteChange(e.target.value)}
-                    placeholder={t(
-                      "exifSync.gpsPastePlaceholder",
-                      "快速粘贴坐标：32.0415, 118.7892"
+
+                  {/* Place Search or Coordinate Paste */}
+                  <div className="relative">
+                    <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={gpsPasteInput}
+                      onChange={(e) => handleGpsPasteChange(e.target.value)}
+                      onFocus={() => {
+                        if (placeResults.length > 0) setPlaceDropdownOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const trimmed = gpsPasteInput.trim();
+                          if (trimmed && !parseGpsCoordinatePair(trimmed)) {
+                            if (placeSearchTimerRef.current !== null) {
+                              window.clearTimeout(placeSearchTimerRef.current);
+                              placeSearchTimerRef.current = null;
+                            }
+                            void runPlaceSearch(trimmed);
+                          }
+                        } else if (e.key === "Escape") {
+                          setPlaceDropdownOpen(false);
+                        }
+                      }}
+                      placeholder={t(
+                        "exifSync.gpsSearchPlaceholder",
+                        "搜索地点（如：广州艺术博物院）或粘贴坐标"
+                      )}
+                      className="bg-background border-border w-full rounded-md border py-1.5 pr-14 pl-8 text-xs outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = gpsPasteInput.trim();
+                        if (!trimmed || parseGpsCoordinatePair(trimmed)) return;
+                        if (placeSearchTimerRef.current !== null) {
+                          window.clearTimeout(placeSearchTimerRef.current);
+                          placeSearchTimerRef.current = null;
+                        }
+                        void runPlaceSearch(trimmed);
+                      }}
+                      disabled={placeSearching || !gpsPasteInput.trim()}
+                      className="text-primary hover:bg-primary/10 absolute top-1/2 right-1 -translate-y-1/2 rounded px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-40"
+                    >
+                      {placeSearching ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        t("exifSync.searchPlace", "搜索")
+                      )}
+                    </button>
+
+                    {/* Place Search Candidates Dropdown */}
+                    {placeDropdownOpen && (
+                      <div className="bg-popover border-border text-popover-foreground absolute top-full right-0 left-0 z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border shadow-xl">
+                        {placeSearching ? (
+                          <div className="text-muted-foreground flex items-center gap-2 px-3 py-2.5 text-xs">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>{t("exifSync.searchingPlaces", "正在搜索地点...")}</span>
+                          </div>
+                        ) : placeSearchError ? (
+                          <div className="text-destructive px-3 py-2 text-xs">
+                            {placeSearchError}
+                          </div>
+                        ) : placeResults.length === 0 ? (
+                          <div className="text-muted-foreground px-3 py-2 text-xs">
+                            {t(
+                              "exifSync.noPlaceResults",
+                              "未找到匹配地点，可尝试更完整的名称或在右侧地图直接点选"
+                            )}
+                          </div>
+                        ) : (
+                          <div className="divide-border/60 divide-y">
+                            {placeResults.map((place, idx) => (
+                              <button
+                                key={`${place.name}-${place.latitude}-${place.longitude}-${idx}`}
+                                type="button"
+                                onClick={() => handleSelectPlaceCandidate(place)}
+                                className="hover:bg-accent flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors"
+                              >
+                                <span className="text-foreground truncate text-xs font-medium">
+                                  {place.name}
+                                </span>
+                                <span className="text-muted-foreground truncate text-[11px]">
+                                  {place.address ||
+                                    [place.city, place.district].filter(Boolean).join(" ") ||
+                                    `${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}`}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     )}
-                    className={`bg-background w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none focus:ring-1 ${
-                      gpsPasteStatus === "invalid"
-                        ? "border-destructive focus:ring-destructive"
-                        : "border-border focus:ring-blue-500"
-                    }`}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="relative">
-                      <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[10px]">
-                        {t("exifSync.latShort", "纬度")}
-                      </span>
-                      <input
-                        type="number"
-                        step="0.000001"
-                        value={fields.latitude ?? ""}
-                        onChange={(e) => {
-                          const v = e.target.value.trim();
-                          setFields((prev) => ({
-                            ...prev,
-                            latitude: v === "" ? null : Number(v),
-                          }));
-                        }}
-                        placeholder="32.041500"
-                        className="bg-background border-border w-full rounded-md border py-1.5 pr-2 pl-10 font-mono text-xs outline-none focus:ring-1 focus:ring-blue-500"
-                      />
+                  </div>
+
+                  {/* Side-by-side Coordinates + Interactive Map */}
+                  <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-[minmax(0,1fr)_225px]">
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[10px]">
+                          {t("exifSync.latShort", "纬度")}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={fields.latitude ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value.trim();
+                            setSelectedPlaceLabel(null);
+                            setFields((prev) => ({
+                              ...prev,
+                              latitude: v === "" ? null : Number(v),
+                            }));
+                          }}
+                          placeholder="32.041500"
+                          className="bg-background border-border w-full rounded-md border py-1.5 pr-2 pl-10 font-mono text-xs outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="relative">
+                        <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[10px]">
+                          {t("exifSync.lonShort", "经度")}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={fields.longitude ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value.trim();
+                            setSelectedPlaceLabel(null);
+                            setFields((prev) => ({
+                              ...prev,
+                              longitude: v === "" ? null : Number(v),
+                            }));
+                          }}
+                          placeholder="118.789200"
+                          className="bg-background border-border w-full rounded-md border py-1.5 pr-2 pl-10 font-mono text-xs outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                      {selectedPlaceLabel && (
+                        <div className="bg-primary/10 text-primary flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{selectedPlaceLabel}</span>
+                        </div>
+                      )}
+                      <p className="text-muted-foreground text-[10.5px] leading-relaxed">
+                        {t(
+                          "exifSync.gpsWgs84Hint",
+                          "搜索结果与地图点选自动转为 WGS-84 写入 EXIF。"
+                        )}
+                      </p>
                     </div>
-                    <div className="relative">
-                      <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-[10px]">
-                        {t("exifSync.lonShort", "经度")}
-                      </span>
-                      <input
-                        type="number"
-                        step="0.000001"
-                        value={fields.longitude ?? ""}
-                        onChange={(e) => {
-                          const v = e.target.value.trim();
-                          setFields((prev) => ({
-                            ...prev,
-                            longitude: v === "" ? null : Number(v),
-                          }));
-                        }}
-                        placeholder="118.789200"
-                        className="bg-background border-border w-full rounded-md border py-1.5 pr-2 pl-10 font-mono text-xs outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                    </div>
+
+                    <GpsMapPicker
+                      latitude={fields.latitude}
+                      longitude={fields.longitude}
+                      placeLabel={selectedPlaceLabel}
+                      disabled={!toggles.gps}
+                      onChangeLocation={handleMapPickLocation}
+                    />
                   </div>
                 </div>
               </div>

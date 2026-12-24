@@ -17,6 +17,7 @@ extern "C" {
         overwrite_existing: libc::c_int,
         out_error: *mut *mut libc::c_char,
     ) -> libc::c_int;
+    fn imageexplorer_search_places(query: *const libc::c_char, length: *mut usize) -> *mut u8;
     fn imageexplorer_free_thumbnail(bytes: *mut u8);
     fn imageexplorer_free_c_string(value: *mut libc::c_char);
 }
@@ -588,6 +589,106 @@ pub async fn read_reference_exif(path: String) -> Result<ExifFields, String> {
     .map_err(|e| format!("Reference EXIF task failed: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceSearchResult {
+    pub name: String,
+    pub city: String,
+    pub district: String,
+    pub address: String,
+    pub country_code: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+fn is_in_china_bbox(lat: f64, lon: f64) -> bool {
+    (0.8293..=55.8271).contains(&lat) && (72.004..=137.8347).contains(&lon)
+}
+
+fn gcj02_delta(lat: f64, lon: f64) -> (f64, f64) {
+    const A: f64 = 6378245.0;
+    const EE: f64 = 0.006_693_421_622_965_943;
+    let x = lon - 105.0;
+    let y = lat - 35.0;
+    let pi = std::f64::consts::PI;
+
+    let mut d_lat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * x.abs().sqrt();
+    d_lat += (20.0 * (6.0 * x * pi).sin() + 20.0 * (2.0 * x * pi).sin()) * 2.0 / 3.0;
+    d_lat += (20.0 * (y * pi).sin() + 40.0 * (y / 3.0 * pi).sin()) * 2.0 / 3.0;
+    d_lat += (160.0 * (y / 12.0 * pi).sin() + 320.0 * (y * pi / 30.0).sin()) * 2.0 / 3.0;
+
+    let mut d_lon = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * x.abs().sqrt();
+    d_lon += (20.0 * (6.0 * x * pi).sin() + 20.0 * (2.0 * x * pi).sin()) * 2.0 / 3.0;
+    d_lon += (20.0 * (x * pi).sin() + 40.0 * (x / 3.0 * pi).sin()) * 2.0 / 3.0;
+    d_lon += (150.0 * (x / 12.0 * pi).sin() + 300.0 * (x / 30.0 * pi).sin()) * 2.0 / 3.0;
+
+    let rad_lat = lat / 180.0 * pi;
+    let magic = rad_lat.sin();
+    let magic = 1.0 - EE * magic * magic;
+    let sqrt_magic = magic.sqrt();
+    d_lat = (d_lat * 180.0) / ((A * (1.0 - EE)) / (magic * sqrt_magic) * pi);
+    d_lon = (d_lon * 180.0) / (A / sqrt_magic * rad_lat.cos() * pi);
+    (d_lat, d_lon)
+}
+
+/// Converts GCJ-02 coordinates (returned by Apple MapKit in mainland China)
+/// to WGS-84 for canonical EXIF GPS storage.
+fn gcj02_to_wgs84(lat: f64, lon: f64) -> (f64, f64) {
+    if !is_in_china_bbox(lat, lon) {
+        return (lat, lon);
+    }
+    let (d_lat, d_lon) = gcj02_delta(lat, lon);
+    (
+        ((lat - d_lat) * 1_000_000.0).round() / 1_000_000.0,
+        ((lon - d_lon) * 1_000_000.0).round() / 1_000_000.0,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn search_places_native(query: &str) -> Result<Vec<PlaceSearchResult>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let c_query = CString::new(trimmed).map_err(|_| "Invalid search query".to_string())?;
+    let mut len: usize = 0;
+    let ptr = unsafe { imageexplorer_search_places(c_query.as_ptr(), &mut len) };
+    if ptr.is_null() || len == 0 {
+        return Ok(Vec::new());
+    }
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let parsed: Result<Vec<PlaceSearchResult>, _> = serde_json::from_slice(slice);
+    unsafe { imageexplorer_free_thumbnail(ptr) };
+
+    let mut items = parsed.map_err(|e| format!("Failed to parse place search results: {e}"))?;
+    for item in &mut items {
+        // Apple MapKit returns GCJ-02 coordinates for mainland China (ISO code "CN").
+        if item.country_code.eq_ignore_ascii_case("CN")
+            && is_in_china_bbox(item.latitude, item.longitude)
+        {
+            let (wgs_lat, wgs_lon) = gcj02_to_wgs84(item.latitude, item.longitude);
+            item.latitude = wgs_lat;
+            item.longitude = wgs_lon;
+        } else {
+            item.latitude = (item.latitude * 1_000_000.0).round() / 1_000_000.0;
+            item.longitude = (item.longitude * 1_000_000.0).round() / 1_000_000.0;
+        }
+    }
+    Ok(items)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn search_places_native(_query: &str) -> Result<Vec<PlaceSearchResult>, String> {
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub async fn search_places(query: String) -> Result<Vec<PlaceSearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_places_native(&query))
+        .await
+        .map_err(|e| format!("Place search task failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn apply_exif_sync(request: ExifSyncApplyRequest) -> Result<ExifSyncApplyResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -783,5 +884,16 @@ mod tests {
         assert!((after_second.longitude.unwrap() - 118.7892).abs() < 0.001);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn gcj02_to_wgs84_converts_china_and_preserves_overseas() {
+        let (lat, lon) = gcj02_to_wgs84(39.917839, 116.397029);
+        assert!((lat - 39.916435).abs() < 0.001);
+        assert!((lon - 116.390785).abs() < 0.001);
+
+        let (uk_lat, uk_lon) = gcj02_to_wgs84(51.5194, -0.1270);
+        assert_eq!(uk_lat, 51.5194);
+        assert_eq!(uk_lon, -0.1270);
     }
 }

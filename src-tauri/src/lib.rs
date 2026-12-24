@@ -1813,6 +1813,7 @@ pub fn run() {
             exif_sync::inspect_folder_exif,
             exif_sync::read_reference_exif,
             exif_sync::apply_exif_sync,
+            exif_sync::search_places,
             zip_preview::list_zip_entries,
             analyze_directory_storage,
             find_duplicate_files,
