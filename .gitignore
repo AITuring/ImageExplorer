@@ -45,3 +45,4 @@ analysis/
 
 .history
 PROJECT_STATUS.md
+stitch-cli/target/

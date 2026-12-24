@@ -192,7 +192,7 @@ fn build_feathered_layers(inputs: &[PathBuf]) -> (u32, u32, Vec<LayerFrame>, Vec
     let canvas_h = (max_y - min_y).max(1) as u32;
     let mut composite = vec![0u16; (canvas_w as usize) * (canvas_h as usize) * 3];
     let mut occupied = vec![false; (canvas_w as usize) * (canvas_h as usize)];
-    let mut layers = Vec::with_capacity(decoded.len());
+    let mut layers: Vec<LayerFrame> = Vec::with_capacity(decoded.len());
 
     for (idx, img) in decoded.into_iter().enumerate() {
         let name = inputs[idx]
