@@ -2,11 +2,15 @@
 //!
 //! 提供持久化文件索引，支持 FTS5 全文搜索
 
+mod gallery_draft_queue;
 mod indexer;
 mod photo_cache;
 mod schema;
 mod search;
 
+pub use gallery_draft_queue::{
+    GalleryDraftBatchRecord, GalleryDraftQueueStore, NewGalleryDraftBatch,
+};
 pub use indexer::{IndexBuilder, IndexUpdater};
 pub use photo_cache::{
     CachedPhotoFeatureRecord, CachedPhotoMetadataRecord, CachedPhotoSharpnessRecord,
@@ -256,6 +260,6 @@ mod tests {
                 row.get(0)
             })
             .expect("schema version");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
     }
 }

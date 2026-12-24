@@ -46,8 +46,8 @@ use commands::search::{
 use commands::watcher::{stop_watching, unwatch_directory, watch_directory, WatcherState};
 use db::{
     CachedPhotoFeatureRecord, CachedPhotoMetadataRecord, CachedPhotoSharpnessRecord, Database,
-    IndexBuilder, IndexUpdater, PhotoCacheLookup, PhotoCacheStore, PhotoCullingRecord,
-    SearchEngine,
+    GalleryDraftBatchRecord, GalleryDraftQueueStore, IndexBuilder, IndexUpdater,
+    NewGalleryDraftBatch, PhotoCacheLookup, PhotoCacheStore, PhotoCullingRecord, SearchEngine,
 };
 use index::{create_shared_index, IndexedFile, SharedIndex};
 use operations::{
@@ -523,6 +523,171 @@ async fn write_gallery_xmp_metadata(
             cache::invalidate_dir_cache(&parent);
         }
         Ok(written)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadFilePayload {
+    bytes_base64: String,
+    size_bytes: usize,
+    content_type: String,
+    file_name: String,
+}
+
+fn infer_upload_content_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("heic") => "image/heic",
+        Some("heif" | "hif") => "image/heif",
+        Some("tif" | "tiff") => "image/tiff",
+        _ => "application/octet-stream",
+    }
+}
+
+#[tauri::command]
+async fn read_upload_file_base64(path: String) -> Result<UploadFilePayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine as _;
+        let file_path = std::path::Path::new(&path);
+        if !file_path.is_file() {
+            return Err(format!("Upload source file not found: {path}"));
+        }
+        let bytes =
+            std::fs::read(file_path).map_err(|error| format!("Failed to read {path}: {error}"))?;
+        let file_name = file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("upload.bin")
+            .to_string();
+        let content_type = infer_upload_content_type(file_path).to_string();
+        let size_bytes = bytes.len();
+        let bytes_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(UploadFilePayload {
+            bytes_base64,
+            size_bytes,
+            content_type,
+            file_name,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn create_gallery_draft_batch(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    batch: NewGalleryDraftBatch,
+) -> Result<GalleryDraftBatchRecord, String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    tauri::async_runtime::spawn_blocking(move || store.create_or_resume_batch(&batch))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_gallery_draft_batch(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    batch_id: String,
+) -> Result<Option<GalleryDraftBatchRecord>, String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    tauri::async_runtime::spawn_blocking(move || store.get_batch(&batch_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn list_gallery_draft_batches(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    limit: Option<usize>,
+) -> Result<Vec<GalleryDraftBatchRecord>, String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    let cap = limit.unwrap_or(20);
+    tauri::async_runtime::spawn_blocking(move || store.list_recent_batches(cap))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mark_gallery_draft_item_uploaded(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    batch_id: String,
+    position: i64,
+    r2_object_key: String,
+    public_url: String,
+) -> Result<(), String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    tauri::async_runtime::spawn_blocking(move || {
+        store.mark_item_uploaded(&batch_id, position, &r2_object_key, &public_url)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mark_gallery_draft_item_failed(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    batch_id: String,
+    position: i64,
+    error_message: String,
+) -> Result<(), String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    tauri::async_runtime::spawn_blocking(move || {
+        store.mark_item_failed(&batch_id, position, &error_message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mark_gallery_draft_batch_status(
+    database: tauri::State<'_, Option<SharedDatabase>>,
+    batch_id: String,
+    status: String,
+    draft_response_json: Option<String>,
+    last_error: Option<String>,
+) -> Result<(), String> {
+    let db = database
+        .inner()
+        .as_ref()
+        .ok_or_else(|| "SQLite database unavailable".to_string())?;
+    let store = GalleryDraftQueueStore::new(db.read_connection(), db.connection());
+    tauri::async_runtime::spawn_blocking(move || {
+        store.mark_batch_status(
+            &batch_id,
+            &status,
+            draft_response_json.as_deref(),
+            last_error.as_deref(),
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1620,6 +1785,13 @@ pub fn run() {
             export_xmp_sidecars,
             read_gallery_xmp_metadata,
             write_gallery_xmp_metadata,
+            read_upload_file_base64,
+            create_gallery_draft_batch,
+            get_gallery_draft_batch,
+            list_gallery_draft_batches,
+            mark_gallery_draft_item_uploaded,
+            mark_gallery_draft_item_failed,
+            mark_gallery_draft_batch_status,
             photo_workflow::detect_photo_faces,
             photo_workflow::batch_export_photos,
             photo_workflow::plan_sd_ingest,
