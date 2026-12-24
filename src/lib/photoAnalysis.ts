@@ -6,6 +6,7 @@ import {
   getLargestLoadedFileThumbnailUrl,
   getThumbnailRequestSize,
   loadHtmlImage,
+  waitForInteractiveThumbnailsIdle,
 } from "@/lib/iconCache";
 import { groupPhotoFeatures } from "@/lib/photoGrouping";
 import {
@@ -758,6 +759,8 @@ export async function analyzePhotoEntries(
       }
       if (!item) return;
       pendingByPath.delete(item.entry.path);
+      await waitForInteractiveThumbnailsIdle(signal);
+      if (signal.aborted) return;
       try {
         const features = await analyzeEntry(item.entry, item.key, signal);
         if (features) {

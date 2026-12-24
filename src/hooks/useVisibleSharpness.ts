@@ -8,7 +8,12 @@ import {
   type MutableRefObject,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { buildFileThumbnailUrl, loadHtmlImage } from "@/lib/iconCache";
+import {
+  buildFileThumbnailUrl,
+  loadHtmlImage,
+  markFileThumbnailLoaded,
+  waitForInteractiveThumbnailsIdle,
+} from "@/lib/iconCache";
 import { extractSharpnessRegionPixels } from "@/lib/sharpnessAnalysis";
 import { computeSharpnessVerdictOffThread } from "@/lib/sharpnessWorker";
 import { IMAGE_EXTENSIONS } from "@/constants/fileTypes";
@@ -19,7 +24,7 @@ export type VisibleSharpness = "sharp" | "soft" | "unavailable";
 const IMAGE_TYPES = new Set(IMAGE_EXTENSIONS.filter((type) => type !== "svg" && type !== "psd"));
 const SOURCE_SIZE = 1024;
 const SHARPNESS_CACHE_VERSION = 3;
-const SHARPNESS_CONCURRENCY = 3;
+const SHARPNESS_CONCURRENCY = 2;
 const PUBLISH_INTERVAL_MS = 160;
 const PUBLISH_BATCH_SIZE = 12;
 const SQLITE_PERSIST_BATCH_SIZE = 16;
@@ -177,6 +182,7 @@ async function measure(
     return "unavailable";
   }
   if (signal.aborted) return "unavailable";
+  markFileThumbnailLoaded(entry.path, entry.modified, entry.size, SOURCE_SIZE, url);
   const region = extractSharpnessRegionPixels(
     image,
     { x: 0, y: 0, width: 1, height: 1 },
@@ -339,6 +345,10 @@ export function useVisibleSharpness(
           }
           if (!entry) break;
           pendingByPath.delete(entry.path);
+          if (!isViewportPriority) {
+            await waitForInteractiveThumbnailsIdle(controller.signal);
+            if (controller.signal.aborted) return;
+          }
 
           let verdict: VisibleSharpness;
           try {

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { File, Folder } from "lucide-react";
 import { SmartIcon } from "@/components/SmartIcon";
 import {
+  beginInteractiveThumbnailLoad,
   buildFileThumbnailUrl,
   getLargestLoadedFileThumbnailUrl,
   getThumbnailRequestSize,
@@ -118,6 +119,7 @@ export const FileThumbnail = memo(function FileThumbnail({
     shouldLoadPreview && activeUrl && (isLoaded || (isInViewport && !isScrolling))
   );
   const pendingImgRef = useRef<HTMLImageElement | null>(null);
+  const releaseInteractiveSlotRef = useRef<(() => void) | null>(null);
 
   // Abort any in-flight thumbnail fetch as soon as a virtualized cell scrolls
   // out of view or switches identity so rapid scrolling never clogs WebKit's pool.
@@ -127,9 +129,12 @@ export const FileThumbnail = memo(function FileThumbnail({
   useEffect(() => {
     let cancelled = false;
     const img = pendingImgRef.current;
+    let releaseSlot: (() => void) | null = null;
     if (img && activeUrl && shouldRenderImg) {
       delete img.dataset.aborted;
       if (img.getAttribute("src") !== activeUrl) {
+        releaseSlot = beginInteractiveThumbnailLoad();
+        releaseInteractiveSlotRef.current = releaseSlot;
         img.src = activeUrl;
       } else if (img.complete && img.naturalWidth > 0) {
         markFileThumbnailLoaded(entry.path, entry.modified, entry.size, requestSize, activeUrl);
@@ -138,10 +143,17 @@ export const FileThumbnail = memo(function FileThumbnail({
           setLoadState({ identity, stage: currentStage, loadedUrl: activeUrl });
           onImageLoad?.(img);
         });
+      } else if (!img.complete) {
+        releaseSlot = beginInteractiveThumbnailLoad();
+        releaseInteractiveSlotRef.current = releaseSlot;
       }
     }
     return () => {
       cancelled = true;
+      releaseSlot?.();
+      if (releaseInteractiveSlotRef.current === releaseSlot) {
+        releaseInteractiveSlotRef.current = null;
+      }
       if (img && !img.complete) {
         img.dataset.aborted = "1";
         img.removeAttribute("src");
@@ -219,12 +231,19 @@ export const FileThumbnail = memo(function FileThumbnail({
         decoding="async"
         draggable={false}
         onLoad={(event) => {
+          releaseInteractiveSlotRef.current?.();
+          releaseInteractiveSlotRef.current = null;
           markFileThumbnailLoaded(entry.path, entry.modified, entry.size, requestSize, activeUrl);
           setLoadState({ identity, stage: currentStage, loadedUrl: activeUrl });
           onImageLoad?.(event.currentTarget);
         }}
         onError={(event) => {
-          if (event.currentTarget.dataset.aborted === "1") {
+          releaseInteractiveSlotRef.current?.();
+          releaseInteractiveSlotRef.current = null;
+          if (
+            event.currentTarget.dataset.aborted === "1" ||
+            !event.currentTarget.getAttribute("src")
+          ) {
             return;
           }
           markFileThumbnailFailed(activeUrl);

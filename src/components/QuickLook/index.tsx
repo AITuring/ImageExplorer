@@ -81,6 +81,7 @@ import { isInteractiveKeyboardTarget, shouldIgnoreKeyboardCommand } from "@/lib/
 import { FINDER_TAG_PRESETS } from "@/lib/finderTags";
 import { extractHistogramFromImageElement, type PhotoHistogramData } from "@/lib/histogramAnalysis";
 import { DEFAULT_CULLING_STATE, type PhotoCullingState, type PhotoFlag } from "@/lib/photoCulling";
+import { fitQuickLookWindowToImage } from "@/lib/quickLookWindow";
 import {
   centerCameraOnNormalizedPoint,
   clampQuickLookCamera,
@@ -93,6 +94,7 @@ import {
 } from "@/lib/quickLookCamera";
 
 interface QuickLookProps {
+  standalone?: boolean;
   entry: FileEntry | null;
   entries: FileEntry[];
   entryAnalysis?: PhotoAnalysisRecord;
@@ -169,6 +171,7 @@ interface SafariGestureEvent extends UIEvent {
 }
 
 const QuickLookPhotoFooter = memo(function QuickLookPhotoFooter({
+  standalone = false,
   metadata,
   analysis,
   cameraAfMetadata,
@@ -176,6 +179,7 @@ const QuickLookPhotoFooter = memo(function QuickLookPhotoFooter({
   showClippingOverlay,
   onToggleClippingOverlay,
 }: {
+  standalone?: boolean;
   metadata: PhotoMetadata | null;
   analysis?: PhotoAnalysisRecord;
   cameraAfMetadata?: CameraAfMetadata | null;
@@ -247,7 +251,9 @@ const QuickLookPhotoFooter = memo(function QuickLookPhotoFooter({
 
   return (
     <footer
-      className="border-border/50 bg-muted/25 flex h-10 w-full shrink-0 items-center justify-between gap-3 rounded-md border px-2.5 pr-6 text-xs"
+      className={`border-border/50 bg-muted/25 flex h-10 w-full shrink-0 items-center justify-between gap-3 text-xs ${
+        standalone ? "border-t px-3" : "rounded-md border px-2.5 pr-6"
+      }`}
       aria-label={t("file_list.details.shooting")}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
@@ -1303,6 +1309,7 @@ const ZoomableImagePreview = memo(function ZoomableImagePreview({
 });
 
 export const QuickLook = memo(function QuickLook({
+  standalone = false,
   entry,
   entries,
   entryAnalysis,
@@ -1416,6 +1423,9 @@ export const QuickLook = memo(function QuickLook({
   const photoMetadata = usePhotoMetadata(entry, previewType === "image");
 
   const dialogSizeClass = useMemo(() => {
+    if (standalone) {
+      return "h-screen w-screen";
+    }
     if (!entry) {
       return "h-[min(88vh,48rem)] w-[min(92vw,72rem)]";
     }
@@ -1432,11 +1442,13 @@ export const QuickLook = memo(function QuickLook({
       default:
         return "h-[min(82vh,42rem)] w-[min(88vw,56rem)]";
     }
-  }, [entry, previewType]);
+  }, [entry, previewType, standalone]);
 
   const contentPaddingClass =
     previewType === "image"
-      ? "p-1"
+      ? standalone
+        ? "p-0"
+        : "p-1"
       : previewType === "pdf" || previewType === "video"
         ? "p-1.5 md:p-2"
         : "p-8";
@@ -1565,7 +1577,7 @@ export const QuickLook = memo(function QuickLook({
   }, [entryModified, entryPath, entrySize]);
 
   const dialogStyle = useMemo<CSSProperties | undefined>(() => {
-    if (previewType !== "image") {
+    if (standalone || previewType !== "image") {
       return undefined;
     }
     const maxDialogWidth = Math.max(360, viewportSize.width - 16);
@@ -1574,7 +1586,7 @@ export const QuickLook = memo(function QuickLook({
       width: `${Math.min(customDialogSize?.width ?? maxDialogWidth, maxDialogWidth)}px`,
       height: `${Math.min(customDialogSize?.height ?? maxDialogHeight, maxDialogHeight)}px`,
     };
-  }, [customDialogSize, previewType, viewportSize.height, viewportSize.width]);
+  }, [customDialogSize, previewType, standalone, viewportSize.height, viewportSize.width]);
 
   const scheduleZoomSourceUpgrade = useCallback((zoom: number) => {
     if (embeddedRawMaxDimRef.current >= MIN_FULL_EMBEDDED_RAW_EDGE) return;
@@ -1592,6 +1604,23 @@ export const QuickLook = memo(function QuickLook({
     const dialog = dialogRef.current;
     if (dialog) setCustomDialogSize({ width: dialog.offsetWidth, height: dialog.offsetHeight });
   }, []);
+
+  const lastFittedAspectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!standalone || previewType !== "image" || !imageDimensions) return;
+    const { width, height } = imageDimensions;
+    if (width <= 0 || height <= 0) return;
+    const aspectKey = (width / height).toFixed(3);
+    if (lastFittedAspectRef.current === aspectKey) return;
+    lastFittedAspectRef.current = aspectKey;
+    void fitQuickLookWindowToImage(width, height);
+  }, [imageDimensions, previewType, standalone]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      lastFittedAspectRef.current = null;
+    }
+  }, [isOpen]);
 
   const updateImageDimensions = useCallback((nextDimensions: ImageDimensions) => {
     if (nextDimensions.width <= 0 || nextDimensions.height <= 0) return;
@@ -2261,7 +2290,7 @@ export const QuickLook = memo(function QuickLook({
     switch (previewType) {
       case "image":
         return (
-          <div className="flex h-full min-h-0 w-full flex-col gap-1">
+          <div className={`flex h-full min-h-0 w-full flex-col ${standalone ? "gap-0" : "gap-1"}`}>
             <div className="min-h-0 w-full flex-1">
               <ZoomableImagePreview
                 key={`${entry.path}:${entry.modified ?? 0}:${entry.size}`}
@@ -2293,6 +2322,7 @@ export const QuickLook = memo(function QuickLook({
               />
             </div>
             <QuickLookPhotoFooter
+              standalone={standalone}
               metadata={photoMetadata}
               analysis={entryAnalysis ?? photoAnalysis?.get(entry.path)}
               cameraAfMetadata={cameraAfMetadata}
@@ -2478,12 +2508,18 @@ export const QuickLook = memo(function QuickLook({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-2 pt-9 pb-2"
-      onClick={onClose}
+      className={
+        standalone
+          ? "fixed inset-0 z-50 flex h-screen w-screen"
+          : "fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-2 pt-9 pb-2"
+      }
+      onClick={standalone ? undefined : onClose}
     >
       <div
         ref={dialogRef}
-        className={`bg-background text-foreground relative flex ${dialogSizeClass} flex-col overflow-hidden rounded-lg border border-black/8 shadow-xl`}
+        className={`bg-background text-foreground relative flex ${dialogSizeClass} flex-col overflow-hidden outline-none ${
+          standalone ? "" : "rounded-lg border border-black/8 shadow-xl"
+        }`}
         style={dialogStyle}
         role="dialog"
         aria-modal="true"
@@ -2493,16 +2529,23 @@ export const QuickLook = memo(function QuickLook({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Title Bar */}
-        <div className="bg-muted/25 relative flex h-10 shrink-0 items-center justify-between gap-3 border-b border-black/6 px-2.5">
+        <div
+          data-tauri-drag-region={standalone ? "" : undefined}
+          className={`bg-muted/25 relative flex h-10 shrink-0 items-center justify-between gap-3 border-b border-black/6 pr-2.5 ${
+            standalone ? "pl-[78px]" : "pl-2.5"
+          }`}
+        >
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t("common.quick_look.close")}
-              className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-black/10 focus-visible:ring-2 focus-visible:outline-none dark:hover:bg-white/10"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+            {!standalone && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t("common.quick_look.close")}
+                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-black/10 focus-visible:ring-2 focus-visible:outline-none dark:hover:bg-white/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
             {canNavigate ? (
               <>
                 <button
@@ -2641,7 +2684,7 @@ export const QuickLook = memo(function QuickLook({
         >
           {renderPreview()}
         </div>
-        {previewType === "image" ? (
+        {!standalone && previewType === "image" ? (
           <button
             type="button"
             aria-label={t("common.quick_look.resize")}

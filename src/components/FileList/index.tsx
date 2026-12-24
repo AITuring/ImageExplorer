@@ -58,6 +58,12 @@ import { computeAutoPickBest } from "@/lib/autoPickBest";
 import { enqueueFileOperation } from "@/lib/fileOperations";
 import { windowManager } from "@/lib/windowManager";
 import {
+  hideQuickLookWindow,
+  openOrUpdateQuickLookWindow,
+  QUICK_LOOK_EVENT_ACTION,
+  type QuickLookWindowAction,
+} from "@/lib/quickLookWindow";
+import {
   DEFAULT_FOLDER_FILTER,
   filterFolderEntries,
   hasActiveFolderFilter,
@@ -1760,6 +1766,112 @@ export function FileList({
     ]
   );
 
+  const [standaloneQuickLookFallback, setStandaloneQuickLookFallback] = useState(false);
+  const quickLookWasOpenRef = useRef(false);
+  const quickLookEntryAnalysis = quickLookEntry
+    ? photoAnalysis.get(quickLookEntry.path)
+    : undefined;
+
+  useEffect(() => {
+    const isCustomQuickLookOpen = !useNativeQuickLook && Boolean(quickLookEntry);
+    const openerWindowId = windowManager.getWindowId();
+
+    if (!isCustomQuickLookOpen || !quickLookEntry) {
+      if (quickLookWasOpenRef.current) {
+        quickLookWasOpenRef.current = false;
+        void hideQuickLookWindow(openerWindowId);
+      }
+      setStandaloneQuickLookFallback(false);
+      return;
+    }
+
+    const shouldFocus = !quickLookWasOpenRef.current;
+    quickLookWasOpenRef.current = true;
+    let cancelled = false;
+    void openOrUpdateQuickLookWindow(
+      {
+        openerWindowId,
+        entry: quickLookEntry,
+        entries: sortedEntries,
+        entryAnalysis: quickLookEntryAnalysis,
+        cullingState: quickLookCullingState,
+        autoAdvance: cullAutoAdvance,
+      },
+      shouldFocus
+    ).then((ok) => {
+      if (!cancelled && !ok) {
+        setStandaloneQuickLookFallback(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cullAutoAdvance,
+    quickLookCullingState,
+    quickLookEntry,
+    quickLookEntryAnalysis,
+    sortedEntries,
+    useNativeQuickLook,
+  ]);
+
+  useEffect(() => {
+    const myWindowId = windowManager.getWindowId();
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+
+    void listen<QuickLookWindowAction>(QUICK_LOOK_EVENT_ACTION, (event) => {
+      const action = event.payload;
+      if (!action || action.targetWindowId !== myWindowId) return;
+      if (action.type === "close") {
+        handleCloseQuickLook();
+        return;
+      }
+      const target = sortedEntries.find((item) => item.path === action.path);
+      if (!target) return;
+      switch (action.type) {
+        case "navigate":
+          handleQuickLookNavigate(target);
+          break;
+        case "toggleTag":
+          handleQuickLookToggleTag(target, action.tag);
+          break;
+        case "setRating":
+          handleSetRating(target, action.rating);
+          break;
+        case "setFlag":
+          handleSetFlag(target, action.flag);
+          break;
+        case "delete":
+          void handleQuickLookDelete(target);
+          break;
+        case "extract":
+          handleQuickLookExtract(target);
+          break;
+      }
+    }).then((stop) => {
+      if (cancelled) {
+        stop();
+      } else {
+        unlisten = stop;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [
+    handleCloseQuickLook,
+    handleQuickLookDelete,
+    handleQuickLookExtract,
+    handleQuickLookNavigate,
+    handleQuickLookToggleTag,
+    handleSetFlag,
+    handleSetRating,
+    sortedEntries,
+  ]);
+
   const handleExportXmp = useCallback(async () => {
     const photoPaths = entries.filter(isAnalyzablePhoto).map((entry) => entry.path);
     if (photoPaths.length === 0) return;
@@ -2360,7 +2472,7 @@ export function FileList({
         </div>
       </AppContextMenu>
 
-      {!useNativeQuickLook && quickLookEntry && (
+      {!useNativeQuickLook && quickLookEntry && standaloneQuickLookFallback && (
         <Suspense fallback={null}>
           <QuickLook
             entry={quickLookEntry}

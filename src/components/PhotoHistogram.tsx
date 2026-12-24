@@ -114,24 +114,24 @@ export const PhotoHistogram = memo(function PhotoHistogram({
 
   const clippingControls = (
     <div className="flex shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap tabular-nums">
-      <span
-        className={`inline-flex items-center gap-1 ${
-          hasShadowClip ? "font-medium text-blue-500" : "text-muted-foreground"
-        }`}
-        title={t("file_list.histogram.shadow_clip")}
-      >
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />
-        {shadowPct}%
-      </span>
-      <span
-        className={`inline-flex items-center gap-1 ${
-          hasHighlightClip ? "font-medium text-red-500" : "text-muted-foreground"
-        }`}
-        title={t("file_list.histogram.highlight_clip")}
-      >
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
-        {highlightPct}%
-      </span>
+      {hasShadowClip && (
+        <span
+          className="inline-flex items-center gap-1 font-medium text-blue-500"
+          title={t("file_list.histogram.shadow_clip")}
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />
+          {shadowPct}%
+        </span>
+      )}
+      {hasHighlightClip && (
+        <span
+          className="inline-flex items-center gap-1 font-medium text-red-500"
+          title={t("file_list.histogram.highlight_clip")}
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
+          {highlightPct}%
+        </span>
+      )}
       {onToggleClippingOverlay && (
         <button
           type="button"

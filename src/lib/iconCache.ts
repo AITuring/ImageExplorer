@@ -232,8 +232,47 @@ export const buildArwEmbeddedJpegUrl = buildRawEmbeddedJpegUrl;
 
 // 轻量元数据索引：仅记录已成功加载/失败的 `thumb://` URL（不存任何 Base64 字节）
 const MAX_LOADED_URL_RECORDS = 4_000;
+const FAILED_THUMBNAIL_TTL_MS = 15_000;
 const loadedThumbnailUrlsByFile = new Map<string, { requestSize: number; url: string }>();
-const failedThumbnailUrls = new Set<string>();
+const failedThumbnailUrls = new Map<string, number>();
+
+// Track in-flight visible viewport thumbnails so background scanners
+// (sharpness / photo feature extraction) yield immediately while the screen paints.
+let activeInteractiveThumbnails = 0;
+const interactiveIdleWaiters = new Set<() => void>();
+
+export function beginInteractiveThumbnailLoad(): () => void {
+  activeInteractiveThumbnails += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeInteractiveThumbnails = Math.max(0, activeInteractiveThumbnails - 1);
+    if (activeInteractiveThumbnails === 0 && interactiveIdleWaiters.size > 0) {
+      const waiters = [...interactiveIdleWaiters];
+      interactiveIdleWaiters.clear();
+      for (const resolve of waiters) resolve();
+    }
+  };
+}
+
+export function waitForInteractiveThumbnailsIdle(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || activeInteractiveThumbnails === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      interactiveIdleWaiters.delete(finish);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    interactiveIdleWaiters.add(finish);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
+}
 
 function fileUrlIdentity(path: string, modified: number | null | undefined, fileSize: number) {
   return `${path}\u0000${modified ?? 0}\u0000${fileSize}`;
@@ -261,15 +300,21 @@ export function markFileThumbnailLoaded(
 }
 
 export function markFileThumbnailFailed(url: string) {
-  failedThumbnailUrls.add(url);
+  failedThumbnailUrls.set(url, Date.now() + FAILED_THUMBNAIL_TTL_MS);
   if (failedThumbnailUrls.size > MAX_LOADED_URL_RECORDS) {
-    const oldest = failedThumbnailUrls.values().next().value as string | undefined;
+    const oldest = failedThumbnailUrls.keys().next().value as string | undefined;
     if (oldest) failedThumbnailUrls.delete(oldest);
   }
 }
 
 export function isFileThumbnailFailed(url: string) {
-  return failedThumbnailUrls.has(url);
+  const expiresAt = failedThumbnailUrls.get(url);
+  if (expiresAt === undefined) return false;
+  if (Date.now() >= expiresAt) {
+    failedThumbnailUrls.delete(url);
+    return false;
+  }
+  return true;
 }
 
 export function getLargestLoadedFileThumbnailUrl(

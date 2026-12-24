@@ -13,7 +13,11 @@ import { getPhotoMetadataSummary } from "@/lib/photoMetadata";
 import { useCameraAfMetadata } from "@/hooks/useCameraAfMetadata";
 import { usePhotoMetadata } from "@/hooks/usePhotoMetadata";
 import { usePhotoCullingEntry } from "@/hooks/usePhotoCulling";
-import { usePhotoSharpness, type VisibleSharpness } from "@/hooks/useVisibleSharpness";
+import {
+  isSharpnessAnalyzable,
+  usePhotoSharpness,
+  type VisibleSharpness,
+} from "@/hooks/useVisibleSharpness";
 import { FinderTagDots } from "@/components/FinderTagDots";
 import { Input } from "@/components/ui/input";
 
@@ -79,9 +83,10 @@ export const FileGridItem = memo(function FileGridItem({
 }: FileGridItemProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { t } = useTranslation();
+  const canAnalyzeSharpness = photoAnalysisEnabled && isSharpnessAnalyzable(entry);
   const subscribedSharpness = usePhotoSharpness(
     entry.path,
-    photoAnalysisEnabled && !entry.is_dir && visibleSharpnessProp === undefined
+    canAnalyzeSharpness && visibleSharpnessProp === undefined
   );
   const visibleSharpness = visibleSharpnessProp ?? subscribedSharpness;
   const subscribedCulling = usePhotoCullingEntry(
@@ -284,7 +289,7 @@ export const FileGridItem = memo(function FileGridItem({
             >
               {entry.name}
             </span>
-            {photoAnalysisEnabled && !entry.is_dir && <SharpnessBadge verdict={visibleSharpness} />}
+            {canAnalyzeSharpness && <SharpnessBadge verdict={visibleSharpness} />}
           </div>
           {cameraAfRegions === null && photoAnalysis?.focusAnalysis.kind === "full-frame" && (
             <div
