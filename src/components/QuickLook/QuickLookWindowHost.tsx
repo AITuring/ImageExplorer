@@ -4,16 +4,23 @@ import { getCurrentWebviewWindow, WebviewWindow } from "@tauri-apps/api/webviewW
 import { QuickLook } from "./index";
 import {
   QUICK_LOOK_EVENT_ACTION,
+  QUICK_LOOK_EVENT_ENTRIES,
   QUICK_LOOK_EVENT_READY,
   QUICK_LOOK_EVENT_STATE,
+  resetQuickLookWindowGeometryTracking,
   type QuickLookWindowAction,
+  type QuickLookWindowEntriesPayload,
   type QuickLookWindowStatePayload,
 } from "@/lib/quickLookWindow";
 import type { FileEntry } from "@/types";
 import type { PhotoFlag } from "@/lib/photoCulling";
 
+interface QuickLookHostState extends QuickLookWindowStatePayload {
+  entries: FileEntry[];
+}
+
 export function QuickLookWindowHost() {
-  const [state, setState] = useState<QuickLookWindowStatePayload | null>(null);
+  const [state, setState] = useState<QuickLookHostState | null>(null);
 
   const sendAction = useCallback(async (action: QuickLookWindowAction) => {
     try {
@@ -25,6 +32,7 @@ export function QuickLookWindowHost() {
 
   const hideAndNotifyClose = useCallback(
     async (openerWindowId: string) => {
+      resetQuickLookWindowGeometryTracking();
       setState(null);
       if (openerWindowId) {
         await sendAction({ type: "close", targetWindowId: openerWindowId });
@@ -42,18 +50,40 @@ export function QuickLookWindowHost() {
   useEffect(() => {
     let cancelled = false;
     let unlistenState: (() => void) | null = null;
+    let unlistenEntries: (() => void) | null = null;
     let unlistenClose: (() => void) | null = null;
 
     const current = getCurrentWebviewWindow();
+
+    void listen<QuickLookWindowEntriesPayload>(QUICK_LOOK_EVENT_ENTRIES, (event) => {
+      if (cancelled) return;
+      const payload = event.payload;
+      if (!payload || !Array.isArray(payload.entries)) return;
+      setState((prev) => {
+        if (!prev || prev.openerWindowId !== payload.openerWindowId) return prev;
+        return { ...prev, entries: payload.entries };
+      });
+    }).then((unlisten) => {
+      if (cancelled) {
+        unlisten();
+      } else {
+        unlistenEntries = unlisten;
+      }
+    });
 
     void listen<QuickLookWindowStatePayload>(QUICK_LOOK_EVENT_STATE, (event) => {
       if (cancelled) return;
       const payload = event.payload;
       if (!payload?.entry) {
+        resetQuickLookWindowGeometryTracking();
         setState(null);
         return;
       }
-      setState(payload);
+      setState((prev) => ({
+        ...payload,
+        entries:
+          payload.entries ?? (prev?.openerWindowId === payload.openerWindowId ? prev.entries : []),
+      }));
     }).then((unlisten) => {
       if (cancelled) {
         unlisten();
@@ -83,6 +113,7 @@ export function QuickLookWindowHost() {
     return () => {
       cancelled = true;
       unlistenState?.();
+      unlistenEntries?.();
       unlistenClose?.();
     };
   }, [hideAndNotifyClose]);

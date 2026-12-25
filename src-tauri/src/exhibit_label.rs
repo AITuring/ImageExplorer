@@ -24,6 +24,7 @@ extern "C" {
         bytes: *const u8,
         length: usize,
         accurate: libc::c_int,
+        orientation_override: u16,
         out_length: *mut usize,
     ) -> *mut u8;
     fn imageexplorer_image_metadata(path: *const libc::c_char, length: *mut usize) -> *mut u8;
@@ -825,12 +826,15 @@ fn recognize_text_for_photo(path: &Path, accurate: bool) -> Vec<OcrTextLine> {
     let mut ptr: *mut u8 = std::ptr::null_mut();
 
     if is_raw_ext(&ext) {
-        if let Some(embedded) = crate::raw_preview::extract_embedded_jpeg_from_path(path) {
+        if let Some(embedded) =
+            crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(path)
+        {
             ptr = unsafe {
                 imageexplorer_recognize_text_from_bytes(
-                    embedded.as_ptr(),
-                    embedded.len(),
+                    embedded.bytes.as_ptr(),
+                    embedded.bytes.len(),
                     if accurate { 1 } else { 0 },
+                    embedded.orientation,
                     &mut out_len,
                 )
             };

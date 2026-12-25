@@ -8,15 +8,21 @@ import type { PhotoCullingState, PhotoFlag } from "@/lib/photoCulling";
 export const QUICK_LOOK_WINDOW_LABEL = "quicklook";
 export const QUICK_LOOK_EVENT_READY = "quicklook:ready";
 export const QUICK_LOOK_EVENT_STATE = "quicklook:state";
+export const QUICK_LOOK_EVENT_ENTRIES = "quicklook:entries";
 export const QUICK_LOOK_EVENT_ACTION = "quicklook:action";
 
 export interface QuickLookWindowStatePayload {
   openerWindowId: string;
   entry: FileEntry | null;
-  entries: FileEntry[];
+  entries?: FileEntry[];
   entryAnalysis?: PhotoAnalysisRecord;
   cullingState?: PhotoCullingState;
   autoAdvance: boolean;
+}
+
+export interface QuickLookWindowEntriesPayload {
+  openerWindowId: string;
+  entries: FileEntry[];
 }
 
 export type QuickLookWindowAction =
@@ -30,6 +36,48 @@ export type QuickLookWindowAction =
 
 let quickLookReady = false;
 let createPromise: Promise<WebviewWindow | null> | null = null;
+let userAdjustedQuickLookWindow = false;
+let lastProgrammaticRect: { x: number; y: number; width: number; height: number } | null = null;
+
+const GEOMETRY_DRIFT_TOLERANCE_PX = 16;
+
+export function resetQuickLookWindowGeometryTracking(): void {
+  userAdjustedQuickLookWindow = false;
+  lastProgrammaticRect = null;
+}
+
+async function readLogicalOuterRect(
+  win: WebviewWindow
+): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  try {
+    const [pos, size, scale] = await Promise.all([
+      win.outerPosition(),
+      win.outerSize(),
+      win.scaleFactor().catch(() => 1),
+    ]);
+    const factor = scale || 1;
+    return {
+      x: pos.x / factor,
+      y: pos.y / factor,
+      width: size.width / factor,
+      height: size.height / factor,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function syncQuickLookWindowEntries(
+  payload: QuickLookWindowEntriesPayload
+): Promise<void> {
+  try {
+    const win = await WebviewWindow.getByLabel(QUICK_LOOK_WINDOW_LABEL);
+    if (!win) return;
+    await emitTo(QUICK_LOOK_WINDOW_LABEL, QUICK_LOOK_EVENT_ENTRIES, payload);
+  } catch {
+    // Ignore sync errors if window was closed mid-update
+  }
+}
 
 async function computeQuickLookBounds(): Promise<{
   width: number;
@@ -136,11 +184,13 @@ export async function openOrUpdateQuickLookWindow(
     if (shouldFocus) {
       const visible = await win.isVisible().catch(() => false);
       if (!visible) {
+        resetQuickLookWindowGeometryTracking();
         const bounds = await computeQuickLookBounds();
         await win.setSize(new LogicalSize(bounds.width, bounds.height)).catch(() => {});
         if (bounds.x !== undefined && bounds.y !== undefined) {
           await win.setPosition(new LogicalPosition(bounds.x, bounds.y)).catch(() => {});
         }
+        lastProgrammaticRect = await readLogicalOuterRect(win);
       }
     }
 
@@ -171,10 +221,23 @@ export async function fitQuickLookWindowToImage(
   imageWidth: number,
   imageHeight: number
 ): Promise<void> {
-  if (imageWidth <= 0 || imageHeight <= 0) return;
+  if (imageWidth <= 0 || imageHeight <= 0 || userAdjustedQuickLookWindow) return;
   try {
     const win = await WebviewWindow.getByLabel(QUICK_LOOK_WINDOW_LABEL);
     if (!win) return;
+    if (lastProgrammaticRect) {
+      const currentRect = await readLogicalOuterRect(win);
+      if (
+        currentRect &&
+        (Math.abs(currentRect.x - lastProgrammaticRect.x) > GEOMETRY_DRIFT_TOLERANCE_PX ||
+          Math.abs(currentRect.y - lastProgrammaticRect.y) > GEOMETRY_DRIFT_TOLERANCE_PX ||
+          Math.abs(currentRect.width - lastProgrammaticRect.width) > GEOMETRY_DRIFT_TOLERANCE_PX ||
+          Math.abs(currentRect.height - lastProgrammaticRect.height) > GEOMETRY_DRIFT_TOLERANCE_PX)
+      ) {
+        userAdjustedQuickLookWindow = true;
+        return;
+      }
+    }
     const monitor = await currentMonitor();
     const scale = monitor?.scaleFactor || 1;
     const monW = monitor ? monitor.size.width / scale : 1512;
@@ -198,12 +261,14 @@ export async function fitQuickLookWindowToImage(
 
     await win.setSize(new LogicalSize(width, height));
     await win.setPosition(new LogicalPosition(x, y));
+    lastProgrammaticRect = await readLogicalOuterRect(win);
   } catch {
     // Ignore resize errors
   }
 }
 
 export async function hideQuickLookWindow(openerWindowId?: string): Promise<void> {
+  resetQuickLookWindowGeometryTracking();
   try {
     const win = await WebviewWindow.getByLabel(QUICK_LOOK_WINDOW_LABEL);
     if (!win) return;

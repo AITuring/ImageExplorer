@@ -1169,6 +1169,30 @@ static uint8_t *imageexplorer_detect_faces_on_cgimage(CGImageRef cgImage, size_t
     return result;
 }
 
+static CGImageRef imageexplorer_apply_orientation_override_if_needed(
+    CGImageSourceRef source,
+    CGImageRef image,
+    uint16_t orientationOverride
+) {
+    if (source == NULL || image == NULL || orientationOverride <= 1 || orientationOverride > 8) {
+        return image;
+    }
+    NSDictionary *properties = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(
+        source, 0, NULL
+    );
+    NSNumber *orientationNumber = properties[(id)kCGImagePropertyOrientation];
+    NSInteger innerOrientation = orientationNumber != nil ? orientationNumber.integerValue : 1;
+    if (innerOrientation > 1 && innerOrientation <= 8) {
+        return image;
+    }
+    CGImageRef rotated = imageexplorer_create_oriented_cgimage(image, (NSInteger)orientationOverride);
+    if (rotated != NULL) {
+        CGImageRelease(image);
+        return rotated;
+    }
+    return image;
+}
+
 static CGImageRef imageexplorer_create_upright_cgimage_for_vision(CGImageSourceRef source) {
     if (source == NULL) {
         return NULL;
@@ -1189,6 +1213,7 @@ static CGImageRef imageexplorer_create_upright_cgimage_for_vision(CGImageSourceR
 uint8_t *imageexplorer_detect_faces_from_bytes(
     const uint8_t *bytes,
     size_t length,
+    uint16_t orientationOverride,
     size_t *outLength
 ) {
     if (bytes == NULL || length == 0 || outLength == NULL) {
@@ -1212,6 +1237,7 @@ uint8_t *imageexplorer_detect_faces_from_bytes(
             return NULL;
         }
         CGImageRef image = imageexplorer_create_upright_cgimage_for_vision(source);
+        image = imageexplorer_apply_orientation_override_if_needed(source, image, orientationOverride);
         CFRelease(source);
         if (image == NULL) {
             return NULL;
@@ -1728,6 +1754,7 @@ uint8_t *imageexplorer_recognize_text_from_bytes(
     const uint8_t *bytes,
     size_t length,
     int accurate,
+    uint16_t orientationOverride,
     size_t *outLength
 ) {
     if (bytes == NULL || length == 0 || outLength == NULL) {
@@ -1751,6 +1778,7 @@ uint8_t *imageexplorer_recognize_text_from_bytes(
             return NULL;
         }
         CGImageRef image = imageexplorer_create_upright_cgimage_for_ocr(source, accurate ? 2048 : 1280);
+        image = imageexplorer_apply_orientation_override_if_needed(source, image, orientationOverride);
         CFRelease(source);
         if (image == NULL) {
             return NULL;
@@ -1997,6 +2025,7 @@ static uint8_t *imageexplorer_extract_face_embeddings_on_cgimage(
 uint8_t *imageexplorer_extract_face_embeddings_from_bytes(
     const uint8_t *bytes,
     size_t length,
+    uint16_t orientationOverride,
     size_t *outLength
 ) {
     if (bytes == NULL || length == 0 || outLength == NULL) {
@@ -2017,6 +2046,7 @@ uint8_t *imageexplorer_extract_face_embeddings_from_bytes(
             return NULL;
         }
         CGImageRef image = imageexplorer_create_upright_cgimage_for_vision(source);
+        image = imageexplorer_apply_orientation_override_if_needed(source, image, orientationOverride);
         CFRelease(source);
         if (image == NULL) {
             return NULL;

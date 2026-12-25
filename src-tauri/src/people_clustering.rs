@@ -22,6 +22,7 @@ extern "C" {
     fn imageexplorer_extract_face_embeddings_from_bytes(
         bytes: *const u8,
         length: usize,
+        orientation_override: u16,
         out_length: *mut usize,
     ) -> *mut u8;
     fn imageexplorer_free_thumbnail(bytes: *mut u8);
@@ -238,11 +239,14 @@ fn extract_faces_for_photo(path: &Path) -> Vec<ExtractedFace> {
     let mut ptr: *mut u8 = std::ptr::null_mut();
 
     if is_raw_ext(&ext) {
-        if let Some(embedded) = crate::raw_preview::extract_embedded_jpeg_from_path(path) {
+        if let Some(embedded) =
+            crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(path)
+        {
             ptr = unsafe {
                 imageexplorer_extract_face_embeddings_from_bytes(
-                    embedded.as_ptr(),
-                    embedded.len(),
+                    embedded.bytes.as_ptr(),
+                    embedded.bytes.len(),
+                    embedded.orientation,
                     &mut out_len,
                 )
             };

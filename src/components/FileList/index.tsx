@@ -61,6 +61,7 @@ import {
   hideQuickLookWindow,
   openOrUpdateQuickLookWindow,
   QUICK_LOOK_EVENT_ACTION,
+  syncQuickLookWindowEntries,
   type QuickLookWindowAction,
 } from "@/lib/quickLookWindow";
 import {
@@ -1768,6 +1769,21 @@ export function FileList({
 
   const [standaloneQuickLookFallback, setStandaloneQuickLookFallback] = useState(false);
   const quickLookWasOpenRef = useRef(false);
+  const lastQuickLookEntriesRef = useRef<FileEntry[] | null>(null);
+  useEffect(() => {
+    if (
+      !useNativeQuickLook &&
+      quickLookWasOpenRef.current &&
+      lastQuickLookEntriesRef.current !== sortedEntries
+    ) {
+      lastQuickLookEntriesRef.current = sortedEntries;
+      void syncQuickLookWindowEntries({
+        openerWindowId: windowManager.getWindowId(),
+        entries: sortedEntries,
+      });
+    }
+  }, [sortedEntries, useNativeQuickLook]);
+
   const quickLookEntryAnalysis = quickLookEntry
     ? photoAnalysis.get(quickLookEntry.path)
     : undefined;
@@ -1779,6 +1795,7 @@ export function FileList({
     if (!isCustomQuickLookOpen || !quickLookEntry) {
       if (quickLookWasOpenRef.current) {
         quickLookWasOpenRef.current = false;
+        lastQuickLookEntriesRef.current = null;
         void hideQuickLookWindow(openerWindowId);
       }
       setStandaloneQuickLookFallback(false);
@@ -1787,12 +1804,17 @@ export function FileList({
 
     const shouldFocus = !quickLookWasOpenRef.current;
     quickLookWasOpenRef.current = true;
+    const latestEntries = sortedEntriesRef.current;
+    const shouldIncludeEntries = shouldFocus || lastQuickLookEntriesRef.current !== latestEntries;
+    if (shouldIncludeEntries) {
+      lastQuickLookEntriesRef.current = latestEntries;
+    }
     let cancelled = false;
     void openOrUpdateQuickLookWindow(
       {
         openerWindowId,
         entry: quickLookEntry,
-        entries: sortedEntries,
+        entries: shouldIncludeEntries ? latestEntries : undefined,
         entryAnalysis: quickLookEntryAnalysis,
         cullingState: quickLookCullingState,
         autoAdvance: cullAutoAdvance,
@@ -1811,7 +1833,6 @@ export function FileList({
     quickLookCullingState,
     quickLookEntry,
     quickLookEntryAnalysis,
-    sortedEntries,
     useNativeQuickLook,
   ]);
 

@@ -23,16 +23,38 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/github-script@v7
+      - uses: actions/checkout@v6
+      - uses: actions/github-script@v8
         id: version
         with:
           script: |
             const { reserveVersion } = require('./scripts/release-version.cjs');
             core.setOutput('version', await reserveVersion(github, context));
 
+  checks:
+    name: Verify CI checks
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:ci
+
   build:
-    needs: version
+    needs: [version, checks]
     name: Build ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -45,17 +67,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -79,7 +99,6 @@ jobs:
           p = Path('src-tauri/Cargo.lock')
           p.write_text(re.sub(r'(name = "imageexplorer"\nversion = ")[^"]+', lambda m: m[1] + version, p.read_text(), count=1))
           PYVERSION
-      - run: pnpm check:ci
       - name: Build versioned app and disk image
         # Ad-hoc signing only; no Developer ID, notarization or updater feed.
         env:
@@ -95,7 +114,7 @@ jobs:
           images=(src-tauri/target/release/bundle/dmg/*.dmg)
           test "${#images[@]}" -eq 1
           cp "${images[0]}" "release-assets/ImageExplorer-macos-${ARCH}.dmg"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: release-assets/*
@@ -110,7 +129,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: macos-*
           path: release-assets
@@ -148,7 +167,7 @@ jobs:
           gh release edit "$tag" --draft=false --prerelease=false --notes-file ../release-notes.md
           printf 'Release: https://github.com/%s/releases/tag/%s\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
       - name: Mark highest published version as Latest
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });

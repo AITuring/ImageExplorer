@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -63,6 +63,35 @@ fn active_jobs() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn candidate_stitch_cli_paths() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(exe_dir) = current_exe.parent() {
+            candidates.push(exe_dir.join("stitch-cli"));
+            if let Some(contents_dir) = exe_dir.parent() {
+                candidates.push(contents_dir.join("Resources").join("stitch-cli"));
+            }
+        }
+    }
+
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            candidates.push(
+                PathBuf::from(trimmed)
+                    .join(".cargo")
+                    .join("bin")
+                    .join("stitch-cli"),
+            );
+        }
+    }
+
+    candidates.push(PathBuf::from("/opt/homebrew/bin/stitch-cli"));
+    candidates.push(PathBuf::from("/usr/local/bin/stitch-cli"));
+    candidates
+}
+
 fn resolve_cli_executable(override_path: Option<&str>) -> String {
     if let Some(raw) = override_path {
         let trimmed = raw.trim();
@@ -70,6 +99,20 @@ fn resolve_cli_executable(override_path: Option<&str>) -> String {
             return trimmed.to_string();
         }
     }
+
+    if let Ok(env_path) = std::env::var("STITCH_CLI_PATH") {
+        let trimmed = env_path.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+
+    for candidate in candidate_stitch_cli_paths() {
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+
     "stitch-cli".to_string()
 }
 
@@ -400,5 +443,13 @@ mod tests {
         assert_eq!(parsed.stage, "blending");
         assert_eq!(parsed.percent, 79);
         assert_eq!(parsed.message, "GraphCut seam optimization");
+    }
+
+    #[test]
+    fn resolves_override_cli_path_first() {
+        assert_eq!(
+            resolve_cli_executable(Some("  /custom/bin/stitch-cli  ")),
+            "/custom/bin/stitch-cli"
+        );
     }
 }

@@ -14,6 +14,7 @@ extern "C" {
     fn imageexplorer_detect_faces_from_bytes(
         bytes: *const u8,
         length: usize,
+        orientation_override: u16,
         out_length: *mut usize,
     ) -> *mut u8;
     fn imageexplorer_export_image(
@@ -311,12 +312,14 @@ fn detect_faces_blocking(path: &str) -> Result<Vec<DetectedFace>, String> {
     let mut ptr: *mut u8 = std::ptr::null_mut();
 
     if is_raw_ext(&ext) {
-        if let Some(embedded) = crate::raw_preview::extract_embedded_jpeg_from_path(Path::new(path))
+        if let Some(embedded) =
+            crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(Path::new(path))
         {
             ptr = unsafe {
                 imageexplorer_detect_faces_from_bytes(
-                    embedded.as_ptr(),
-                    embedded.len(),
+                    embedded.bytes.as_ptr(),
+                    embedded.bytes.len(),
+                    embedded.orientation,
                     &mut out_len,
                 )
             };

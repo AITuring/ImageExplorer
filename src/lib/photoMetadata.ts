@@ -22,7 +22,8 @@ export interface PhotoMetadataSummary {
   camera: string[];
 }
 
-const METADATA_CACHE_VERSION = 1;
+// Bump version when orientation/dimension extraction changes so stale SQLite rows auto-refresh.
+const METADATA_CACHE_VERSION = 2;
 const metadataCache = new Map<string, PhotoMetadata | null>();
 const MAX_METADATA_CACHE_ENTRIES = 4000;
 const metadataSubscribers = new Map<string, Set<(metadata: PhotoMetadata | null) => void>>();

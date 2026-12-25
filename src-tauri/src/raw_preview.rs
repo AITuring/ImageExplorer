@@ -139,11 +139,6 @@ pub fn extract_embedded_jpeg_with_orientation_from_path(
     }
 }
 
-/// Extract the largest embedded JPEG preview from a RAW file on disk.
-pub fn extract_embedded_jpeg_from_path(path: &Path) -> Option<Vec<u8>> {
-    extract_embedded_jpeg_with_orientation_from_path(path).map(|preview| preview.bytes)
-}
-
 /// Extract the largest valid embedded JPEG slice and outer EXIF Orientation
 /// (`1..=8`) from raw file bytes.
 pub fn extract_embedded_jpeg_with_orientation(
@@ -154,14 +149,15 @@ pub fn extract_embedded_jpeg_with_orientation(
         return None;
     }
 
-    // 1. Fujifilm RAF
+    // 1. Fujifilm RAF (camera orientation lives in the embedded JPEG's APP1 EXIF IFD0)
     if data.starts_with(b"FUJIFILMCCD-RAW ") {
-        return extract_raf_jpeg(data, min_length).map(|jpeg| (jpeg, 1));
+        return extract_raf_jpeg(data, min_length)
+            .map(|jpeg| (jpeg, extract_jpeg_exif_orientation(jpeg)));
     }
 
-    // 2. Canon CR3 (ISO-BMFF container)
+    // 2. Canon CR3 (ISO-BMFF container: IFD0 orientation in CMT1 box, fallback to JPEG EXIF)
     if data.len() >= 12 && &data[4..8] == b"ftyp" {
-        return extract_cr3_jpeg(data, min_length).map(|jpeg| (jpeg, 1));
+        return extract_cr3_jpeg_with_orientation(data, min_length);
     }
 
     // 3. TIFF-based RAWs (ARW, CR2, NEF, NRW, DNG, ORF, RW2, PEF, SRW, 3FR, IIQ, ...)
@@ -498,10 +494,121 @@ const CANON_CR3_UUID_META: [u8; 16] = [
     0x85, 0xC0, 0xB6, 0x87, 0x82, 0x0F, 0x11, 0xE0, 0x81, 0x11, 0xF4, 0xCE, 0x46, 0x2B, 0x6A, 0x48,
 ];
 
-fn extract_cr3_jpeg(data: &[u8], min_length: usize) -> Option<&[u8]> {
+/// Parse EXIF Orientation tag (`0x0112`, values `1..=8`) from a standalone TIFF
+/// header + IFD0 slice (such as Canon CR3 `CMT1` or JPEG `APP1` Exif payload).
+fn read_tiff_ifd0_orientation(tiff: &[u8]) -> u16 {
+    if tiff.len() < 8 {
+        return 1;
+    }
+    let little_endian = match &tiff[0..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return 1,
+    };
+    if read_u16(tiff, 2, little_endian) != Some(42) {
+        return 1;
+    }
+    let Some(ifd0_offset) = read_u32(tiff, 4, little_endian).map(|v| v as usize) else {
+        return 1;
+    };
+    let Some(entry_count) = read_u16(tiff, ifd0_offset, little_endian).map(usize::from) else {
+        return 1;
+    };
+    if entry_count == 0 || entry_count > 512 {
+        return 1;
+    }
+    for i in 0..entry_count {
+        let tag_offset = ifd0_offset + 2 + i * 12;
+        if tag_offset + 12 > tiff.len() {
+            break;
+        }
+        let Some(tag) = read_u16(tiff, tag_offset, little_endian) else {
+            break;
+        };
+        if tag == 0x0112 {
+            let Some(field_type) = read_u16(tiff, tag_offset + 2, little_endian) else {
+                break;
+            };
+            let Some(count) = read_u32(tiff, tag_offset + 4, little_endian) else {
+                break;
+            };
+            if let Some(val) =
+                read_tiff_scalar_u32(tiff, tag_offset, field_type, count, little_endian)
+            {
+                if (1..=8).contains(&val) {
+                    return val as u16;
+                }
+            }
+        }
+    }
+    1
+}
+
+/// Inspect leading JPEG APP1 (`Exif\0\0`) segments to recover EXIF Orientation (`1..=8`).
+fn extract_jpeg_exif_orientation(jpeg: &[u8]) -> u16 {
+    if jpeg.len() < 16 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return 1;
+    }
+    let scan_limit = jpeg.len().min(MAX_JPEG_HEADER_SCAN_BYTES);
+    let mut pos = 2usize;
+    while pos + 4 <= scan_limit {
+        if jpeg[pos] != 0xFF {
+            pos += 1;
+            continue;
+        }
+        while pos < scan_limit && jpeg[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= scan_limit {
+            break;
+        }
+        let marker = jpeg[pos];
+        pos += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD8) {
+            continue;
+        }
+        if pos + 2 > scan_limit {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([jpeg[pos], jpeg[pos + 1]]) as usize;
+        if seg_len < 2 || pos + seg_len > jpeg.len() {
+            break;
+        }
+        let payload = &jpeg[pos + 2..pos + seg_len];
+        if marker == 0xE1 && payload.len() > 14 && payload.starts_with(b"Exif\0\0") {
+            let parsed = read_tiff_ifd0_orientation(&payload[6..]);
+            if (2..=8).contains(&parsed) {
+                return parsed;
+            }
+        }
+        pos += seg_len;
+    }
+    1
+}
+
+fn extract_cr3_jpeg_with_orientation(data: &[u8], min_length: usize) -> Option<(&[u8], u16)> {
     let mut best: Option<&[u8]> = None;
-    scan_iso_boxes(data, 0, data.len(), 0, min_length, &mut best);
-    best
+    let mut orientation: u16 = 1;
+    scan_iso_boxes(
+        data,
+        0,
+        data.len(),
+        0,
+        min_length,
+        &mut best,
+        &mut orientation,
+    );
+    best.map(|jpeg| {
+        let resolved = if (2..=8).contains(&orientation) {
+            orientation
+        } else {
+            extract_jpeg_exif_orientation(jpeg)
+        };
+        (jpeg, resolved)
+    })
 }
 
 fn scan_iso_boxes<'a>(
@@ -511,6 +618,7 @@ fn scan_iso_boxes<'a>(
     depth: usize,
     min_length: usize,
     best: &mut Option<&'a [u8]>,
+    orientation: &mut u16,
 ) {
     if depth >= MAX_ISO_BOX_DEPTH || start >= end || end > data.len() {
         return;
@@ -552,10 +660,19 @@ fn scan_iso_boxes<'a>(
                     depth + 1,
                     min_length,
                     best,
+                    orientation,
                 );
             }
             b"stbl" => {
                 scan_cr3_stbl_for_jpeg(data, payload_start, payload_end, min_length, best);
+            }
+            b"CMT1" => {
+                if *orientation <= 1 {
+                    let parsed = read_tiff_ifd0_orientation(&data[payload_start..payload_end]);
+                    if (2..=8).contains(&parsed) {
+                        *orientation = parsed;
+                    }
+                }
             }
             b"uuid" if payload_end - payload_start >= 16 => {
                 let uuid = &data[payload_start..payload_start + 16];
@@ -563,7 +680,15 @@ fn scan_iso_boxes<'a>(
                     let inner_start = payload_start + 16;
                     // Canon preview UUID wraps a PRVW box at +8 bytes after the UUID
                     // (or directly nested boxes). Check both layouts safely.
-                    scan_iso_boxes(data, inner_start, payload_end, depth + 1, min_length, best);
+                    scan_iso_boxes(
+                        data,
+                        inner_start,
+                        payload_end,
+                        depth + 1,
+                        min_length,
+                        best,
+                        orientation,
+                    );
                     if inner_start + 8 < payload_end {
                         scan_iso_boxes(
                             data,
@@ -572,6 +697,7 @@ fn scan_iso_boxes<'a>(
                             depth + 1,
                             min_length,
                             best,
+                            orientation,
                         );
                     }
                 }
@@ -958,5 +1084,87 @@ mod tests {
             extract_embedded_jpeg_with_orientation(&tiff, 64).expect("extract jpeg + orientation");
         assert_eq!(slice, embedded.as_slice());
         assert_eq!(orientation, 6);
+    }
+
+    fn build_minimal_exif_tiff(orientation: u16) -> Vec<u8> {
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II");
+        tiff.extend_from_slice(&42u16.to_le_bytes());
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&orientation.to_le_bytes());
+        tiff.extend_from_slice(&0u16.to_le_bytes());
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff
+    }
+
+    #[test]
+    fn extracts_raf_embedded_jpeg_orientation_from_exif_app1() {
+        let exif_tiff = build_minimal_exif_tiff(6);
+        let mut app1_payload = b"Exif\0\0".to_vec();
+        app1_payload.extend_from_slice(&exif_tiff);
+        let seg_len = (app1_payload.len() + 2) as u16;
+
+        let base_jpeg = fake_jpeg(256, 0x33);
+        let mut jpeg = Vec::new();
+        jpeg.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+        jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        jpeg.extend_from_slice(&app1_payload);
+        jpeg.extend_from_slice(&base_jpeg[2..]);
+
+        let mut raf = vec![0u8; 160];
+        raf[0..16].copy_from_slice(b"FUJIFILMCCD-RAW ");
+        let jpeg_offset = raf.len() as u32;
+        let jpeg_len = jpeg.len() as u32;
+        raf[84..88].copy_from_slice(&jpeg_offset.to_be_bytes());
+        raf[88..92].copy_from_slice(&jpeg_len.to_be_bytes());
+        raf.extend_from_slice(&jpeg);
+
+        let (slice, orientation) =
+            extract_embedded_jpeg_with_orientation(&raf, 64).expect("extract RAF + orientation");
+        assert_eq!(slice, jpeg.as_slice());
+        assert_eq!(orientation, 6);
+    }
+
+    #[test]
+    fn extracts_cr3_orientation_from_cmt1_ifd0() {
+        let embedded = fake_jpeg(256, 0x77);
+        let cmt1_tiff = build_minimal_exif_tiff(8);
+
+        let mut cmt1_box = Vec::new();
+        cmt1_box.extend_from_slice(&((8 + cmt1_tiff.len()) as u32).to_be_bytes());
+        cmt1_box.extend_from_slice(b"CMT1");
+        cmt1_box.extend_from_slice(&cmt1_tiff);
+
+        let mut prvw_payload = vec![0u8; 16];
+        prvw_payload.extend_from_slice(&embedded);
+        let mut prvw_box = Vec::new();
+        prvw_box.extend_from_slice(&((8 + prvw_payload.len()) as u32).to_be_bytes());
+        prvw_box.extend_from_slice(b"PRVW");
+        prvw_box.extend_from_slice(&prvw_payload);
+
+        let mut uuid_payload = Vec::new();
+        uuid_payload.extend_from_slice(&super::CANON_CR3_UUID_META);
+        uuid_payload.extend_from_slice(&cmt1_box);
+        uuid_payload.extend_from_slice(&prvw_box);
+
+        let mut uuid_box = Vec::new();
+        uuid_box.extend_from_slice(&((8 + uuid_payload.len()) as u32).to_be_bytes());
+        uuid_box.extend_from_slice(b"uuid");
+        uuid_box.extend_from_slice(&uuid_payload);
+
+        let mut cr3 = Vec::new();
+        cr3.extend_from_slice(&16u32.to_be_bytes());
+        cr3.extend_from_slice(b"ftypcrx ");
+        cr3.extend_from_slice(&0u32.to_be_bytes());
+        cr3.extend_from_slice(&uuid_box);
+
+        let (slice, orientation) =
+            extract_embedded_jpeg_with_orientation(&cr3, 64).expect("extract CR3 + orientation");
+        assert_eq!(slice, embedded.as_slice());
+        assert_eq!(orientation, 8);
     }
 }
