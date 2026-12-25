@@ -2281,12 +2281,9 @@ export function FileList({
 
                     const { entry, flatIndex, depth, canExpand, isExpanded, isLoadingChildren } =
                       row;
-                    const dropHandlers = makeDirectoryDropHandlers(
-                      entry,
-                      handleMove,
-                      handleCopyTo,
-                      false
-                    );
+                    const dropHandlers = entry.is_dir
+                      ? makeDirectoryDropHandlers(entry, handleMove, handleCopyTo, false)
+                      : undefined;
                     const isEditing = editingPath === entry.path;
                     return (
                       <div
@@ -2434,12 +2431,9 @@ export function FileList({
                         >
                           {rowEntries.map((entry, colIdx) => {
                             const globalIndex = row.startFlatIndex + colIdx;
-                            const dropHandlers = makeDirectoryDropHandlers(
-                              entry,
-                              handleMove,
-                              handleCopyTo,
-                              true
-                            );
+                            const dropHandlers = entry.is_dir
+                              ? makeDirectoryDropHandlers(entry, handleMove, handleCopyTo, true)
+                              : undefined;
                             const analysis = photoAnalysis.get(entry.path);
                             const isEditing = editingPath === entry.path;
                             return (

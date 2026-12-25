@@ -110,6 +110,16 @@ fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
         .expect("empty response builder should never fail")
 }
 
+/// Parse `(modified_secs, file_size)` from the frontend `v=<ver>-<modified>-<size>` query param
+/// so L1 memory-cache hits can respond immediately without hitting `fs::metadata` or `decode_pool`.
+fn parse_version_stamp(params: &HashMap<String, String>) -> Option<(u64, u64)> {
+    let raw = params.get("v")?;
+    let mut parts = raw.rsplitn(3, '-');
+    let file_size = parts.next()?.parse::<u64>().ok()?;
+    let modified = parts.next()?.parse::<u64>().ok()?;
+    Some((modified, file_size))
+}
+
 fn image_response(bytes: Vec<u8>, mime: &'static str) -> Response<Vec<u8>> {
     Response::builder()
         .status(StatusCode::OK)
@@ -168,6 +178,45 @@ pub fn handle_thumb_protocol<R: tauri::Runtime>(
                 .map(|value| value == "1" || value == "true")
                 .unwrap_or(false);
 
+            // Fast path: serve L1 in-memory cache hits immediately without waiting behind
+            // slow external-disk RAW decodes in `bg_decode_pool` / `decode_pool`.
+            if let Some((modified, file_size)) = parse_version_stamp(&params) {
+                let size_px = size.round() as u32;
+                let image_cache_key = format!(
+                    "file:{}:{}:{}:{}:{}",
+                    path,
+                    file_size,
+                    modified,
+                    size_px,
+                    if prefer_embedded { "embedded" } else { "full" }
+                );
+                let l1_hit = crate::cache::get_thumb_memory_cache(&image_cache_key)
+                    .or_else(|| {
+                        if allow_icon_fallback {
+                            crate::cache::get_thumb_memory_cache(&format!(
+                                "{}:icon",
+                                image_cache_key
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| {
+                        if prefer_embedded {
+                            crate::cache::get_thumb_memory_cache(&format!(
+                                "raw3:{}:{}:{}:{}",
+                                path, file_size, modified, size_px
+                            ))
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(cached) = l1_hit {
+                    responder.respond(image_response((*cached.bytes).clone(), cached.mime));
+                    return;
+                }
+            }
+
             tauri::async_runtime::spawn(async move {
                 // Background analysis requests acquire a bounded 2-slot permit first so they
                 // can never crowd out visible grid thumbnails or Quick Look previews.
@@ -213,6 +262,18 @@ pub fn handle_thumb_protocol<R: tauri::Runtime>(
                 .get("max")
                 .and_then(|value| value.parse::<u32>().ok())
                 .unwrap_or(4096);
+
+            // Fast path: serve already-decoded RAW previews from L1 RAM immediately.
+            if let Some((modified, file_size)) = parse_version_stamp(&params) {
+                let cache_key = format!(
+                    "raw3:{}:{}:{}:{}",
+                    path, file_size, modified, max_pixel_size
+                );
+                if let Some(cached) = crate::cache::get_thumb_memory_cache(&cache_key) {
+                    responder.respond(image_response((*cached.bytes).clone(), cached.mime));
+                    return;
+                }
+            }
 
             tauri::async_runtime::spawn(async move {
                 let Some(_permit) = decode_pool().acquire().await else {

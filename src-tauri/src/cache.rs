@@ -263,6 +263,14 @@ impl BytesLruCache {
 static THUMB_BYTES_CACHE: Lazy<Mutex<BytesLruCache>> =
     Lazy::new(|| Mutex::new(BytesLruCache::default()));
 
+/// 仅查询 L1 内存缩略图缓存（无磁盘 I/O，用于 thumb:// 协议零排队快路径）
+pub fn get_thumb_memory_cache(key: &str) -> Option<CachedImageBytes> {
+    let mut cache = THUMB_BYTES_CACHE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    cache.get(key)
+}
+
 /// 获取原始二进制缩略图缓存（L1 内存 LRU -> L2 磁盘持久化 LRU）
 pub fn get_thumb_bytes_cache(key: &str) -> Option<CachedImageBytes> {
     {
