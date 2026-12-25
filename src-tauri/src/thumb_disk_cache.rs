@@ -14,12 +14,12 @@ use std::time::{Duration, SystemTime};
 /// Maximum size of a single entry persisted to disk (2 MB). Oversized full-res
 /// RAW zoom frames stay memory-only so they don't evict thousands of thumbnails.
 const MAX_SINGLE_ENTRY_BYTES: usize = 2 * 1024 * 1024;
-/// Total disk budget (512 MB).
-const MAX_DISK_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+/// Total disk budget (1.5 GB) to keep multi-folder museum RAW shoots warm across restarts.
+const MAX_DISK_CACHE_BYTES: u64 = 1536 * 1024 * 1024;
 /// Target size after an LRU prune sweep (80% of budget).
 const PRUNE_TARGET_BYTES: u64 = (MAX_DISK_CACHE_BYTES * 4) / 5;
 /// Maximum cached thumbnail files on disk.
-const MAX_DISK_CACHE_FILES: usize = 25_000;
+const MAX_DISK_CACHE_FILES: usize = 60_000;
 /// Run a background prune check once every N writes.
 const PRUNE_EVERY_N_WRITES: u64 = 128;
 

@@ -35,9 +35,9 @@ use commands::fs::{
     delete_to_trash, download_icloud_item, eject_volume, exists, get_disk_space, get_entries,
     get_file_comment, get_file_entry, get_home_dir, get_mounted_volumes, get_parent_dir, move_file,
     open_file, open_in_terminal, open_url, read_camera_af_metadata, read_image_base64,
-    read_image_dimensions, read_image_metadata, read_text_file, rename, resolve_original_path,
-    restore_directory_bookmarks, save_directory_bookmark, set_file_comment, set_file_locked,
-    set_file_permissions, set_file_tags, toggle_file_tag, DirectorySizeState,
+    read_image_dimensions, read_image_metadata, read_image_metadata_batch, read_text_file, rename,
+    resolve_original_path, restore_directory_bookmarks, save_directory_bookmark, set_file_comment,
+    set_file_locked, set_file_permissions, set_file_tags, toggle_file_tag, DirectorySizeState,
 };
 use commands::search::{
     cancel_directory_search, get_smart_files, search_directory, search_files, search_spotlight,
@@ -1855,6 +1855,7 @@ pub fn run() {
             read_image_dimensions,
             read_camera_af_metadata,
             read_image_metadata,
+            read_image_metadata_batch,
             batch_rename,
             start_copy_operation,
             start_move_operation,

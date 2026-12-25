@@ -15,7 +15,10 @@ import {
   waitForInteractiveThumbnailsIdle,
 } from "@/lib/iconCache";
 import { extractSharpnessRegionPixels } from "@/lib/sharpnessAnalysis";
-import { computeSharpnessVerdictOffThread } from "@/lib/sharpnessWorker";
+import {
+  computeSharpnessVerdictFromUrlOffThread,
+  computeSharpnessVerdictOffThread,
+} from "@/lib/sharpnessWorker";
 import { IMAGE_EXTENSIONS } from "@/constants/fileTypes";
 import type { FileEntry } from "@/types";
 
@@ -161,6 +164,9 @@ export function isSharpnessAnalyzable(entry: FileEntry) {
   return !entry.is_dir && IMAGE_TYPES.has((entry.extension ?? "").toLowerCase());
 }
 
+let workerUrlDecodeSupported =
+  typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function";
+
 async function measure(
   entry: FileEntry,
   signal: AbortSignal,
@@ -175,6 +181,25 @@ async function measure(
     false,
     lowPriority
   );
+
+  // Prefer decoding + OffscreenCanvas pixel extraction inside the worker so
+  // background folder scanning causes zero main-thread GPU->CPU readback jank.
+  if (workerUrlDecodeSupported) {
+    try {
+      const isSharp = await computeSharpnessVerdictFromUrlOffThread(url, SOURCE_SIZE, signal);
+      if (signal.aborted) return "unavailable";
+      markFileThumbnailLoaded(entry.path, entry.modified, entry.size, SOURCE_SIZE, url);
+      return isSharp ? "sharp" : "soft";
+    } catch (error) {
+      if (signal.aborted) return "unavailable";
+      // If the WebView blocks custom scheme fetch() inside a Worker, fall back
+      // cleanly to HTMLImageElement for this and future photos.
+      if (error instanceof TypeError) {
+        workerUrlDecodeSupported = false;
+      }
+    }
+  }
+
   let image: HTMLImageElement;
   try {
     image = await loadHtmlImage(url, signal, 15_000);
@@ -197,16 +222,39 @@ async function measure(
   return isSharp ? "sharp" : "soft";
 }
 
+/**
+ * Compact dual-lane FNV-1a signature over analyzable entries so large folders
+ * (3,000+ photos) avoid allocating a ~300 KB concatenated string on every render.
+ */
+function computeAnalyzableEntriesSignature(entries: FileEntry[]): string {
+  let count = 0;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!isSharpnessAnalyzable(entry)) continue;
+    count += 1;
+    const path = entry.path;
+    for (let j = 0; j < path.length; j += 1) {
+      const code = path.charCodeAt(j);
+      h1 = Math.imul(h1 ^ code, 0x01000193);
+      h2 = Math.imul(h2 ^ (code + j), 0x85ebca6b);
+    }
+    const mod = entry.modified ?? 0;
+    const size = entry.size;
+    h1 = Math.imul(h1 ^ (mod & 0xffffffff), 0x01000193);
+    h2 = Math.imul(h2 ^ (size & 0xffffffff), 0x85ebca6b);
+  }
+  return `${count}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
 export function useVisibleSharpness(
   entries: FileEntry[],
   enabled: boolean,
   priorityPaths: string[] | MutableRefObject<string[]> = [],
   subscribeToMap = true
 ) {
-  const signature = useMemo(
-    () => entries.filter(isSharpnessAnalyzable).map(keyFor).join("\u001f"),
-    [entries]
-  );
+  const signature = useMemo(() => computeAnalyzableEntriesSignature(entries), [entries]);
   const storeVersion = useSharpnessStoreVersion(enabled && subscribeToMap);
   const prioritySourceRef = useRef(priorityPaths);
   const entriesRef = useRef(entries);

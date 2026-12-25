@@ -181,8 +181,11 @@ interface PendingMetadataLoad {
 
 const pendingMetadata = new Map<string, PendingMetadataLoad>();
 const metadataQueue: PendingMetadataLoad[] = [];
-const MAX_CONCURRENT_METADATA = 2;
-let activeMetadataLoads = 0;
+const METADATA_BATCH_SIZE = 12;
+const MAX_CONCURRENT_METADATA_BATCHES = 2;
+const METADATA_BATCH_COALESCE_MS = 16;
+let activeMetadataBatches = 0;
+let metadataPumpTimer: ReturnType<typeof setTimeout> | null = null;
 
 function cacheMetadata(key: string, metadata: PhotoMetadata | null) {
   metadataCache.delete(key);
@@ -217,41 +220,76 @@ export function invalidatePhotoMetadataCache(paths?: string[]) {
   scheduleAnyMetadataNotify();
 }
 
+function finishMetadataItem(pending: PendingMetadataLoad, metadata: PhotoMetadata | null) {
+  cacheMetadata(pending.cacheKey, metadata);
+  queueMetadataPersist(
+    { path: pending.path, modified: pending.modified, size: pending.size },
+    metadata
+  );
+  notifyMetadataSubscribers(pending.cacheKey, metadata);
+  pending.resolve(metadata);
+  pending.settled = true;
+  pendingMetadata.delete(pending.cacheKey);
+}
+
+function scheduleMetadataPump() {
+  if (metadataQueue.length >= METADATA_BATCH_SIZE) {
+    if (metadataPumpTimer !== null) {
+      clearTimeout(metadataPumpTimer);
+      metadataPumpTimer = null;
+    }
+    pumpMetadataQueue();
+    return;
+  }
+  if (metadataPumpTimer !== null) return;
+  metadataPumpTimer = setTimeout(() => {
+    metadataPumpTimer = null;
+    pumpMetadataQueue();
+  }, METADATA_BATCH_COALESCE_MS);
+}
+
 function pumpMetadataQueue() {
-  while (activeMetadataLoads < MAX_CONCURRENT_METADATA && metadataQueue.length > 0) {
-    const pending = metadataQueue.shift();
-    if (!pending) return;
-    if (pending.settled) continue;
+  while (activeMetadataBatches < MAX_CONCURRENT_METADATA_BATCHES && metadataQueue.length > 0) {
+    const batch: PendingMetadataLoad[] = [];
+    while (batch.length < METADATA_BATCH_SIZE && metadataQueue.length > 0) {
+      const next = metadataQueue.shift();
+      if (!next || next.settled) continue;
+      next.started = true;
+      batch.push(next);
+    }
+    if (batch.length === 0) return;
 
-    pending.started = true;
-
-    activeMetadataLoads += 1;
-    const request = invoke<PhotoMetadata | null>("read_image_metadata", {
-      path: pending.path,
+    activeMetadataBatches += 1;
+    const paths = batch.map((item) => item.path);
+    const request = invoke<[string, PhotoMetadata | null][]>("read_image_metadata_batch", {
+      paths,
     })
-      .catch((error) => {
-        console.warn("Failed to read image metadata", error);
-        return null;
+      .then((results) => {
+        const byPath = new Map<string, PhotoMetadata | null>(results);
+        for (const item of batch) {
+          finishMetadataItem(item, byPath.get(item.path) ?? null);
+        }
       })
-      .then((metadata) => {
-        cacheMetadata(pending.cacheKey, metadata);
-        queueMetadataPersist(
-          { path: pending.path, modified: pending.modified, size: pending.size },
-          metadata
+      .catch(async () => {
+        // Fallback to single-file IPC if batch command is unavailable in a mocked/older runtime.
+        await Promise.all(
+          batch.map((item) =>
+            invoke<PhotoMetadata | null>("read_image_metadata", { path: item.path })
+              .catch((error) => {
+                console.warn("Failed to read image metadata", error);
+                return null;
+              })
+              .then((metadata) => {
+                finishMetadataItem(item, metadata);
+              })
+          )
         );
-        notifyMetadataSubscribers(pending.cacheKey, metadata);
-        pending.resolve(metadata);
-        return metadata;
       })
       .finally(() => {
-        pending.settled = true;
-        activeMetadataLoads = Math.max(0, activeMetadataLoads - 1);
-        pendingMetadata.delete(pending.cacheKey);
+        activeMetadataBatches = Math.max(0, activeMetadataBatches - 1);
         pumpMetadataQueue();
       });
 
-    // Keep the promise alive through the queue runner. The consumer promise
-    // is resolved above so an unmounted card cannot hold up later cards.
     void request;
   }
 }
@@ -334,7 +372,7 @@ export function loadPhotoMetadata(
 
   pendingMetadata.set(cacheKey, pending);
   metadataQueue.push(pending);
-  pumpMetadataQueue();
+  scheduleMetadataPump();
   return subscribeToMetadataLoad(pending, signal);
 }
 

@@ -344,9 +344,120 @@ impl RawExtractedJpegCache {
 }
 
 #[cfg(target_os = "macos")]
+type RawExtractedPair = (std::sync::Arc<Vec<u8>>, u16);
+
+#[cfg(target_os = "macos")]
+type RawExtractionSlot = std::sync::Arc<InFlightRawExtraction>;
+
+#[cfg(target_os = "macos")]
+type RawExtractionInFlightMap = Mutex<std::collections::HashMap<String, RawExtractionSlot>>;
+
+#[cfg(target_os = "macos")]
+struct InFlightRawExtraction {
+    state: Mutex<Option<Option<RawExtractedPair>>>,
+    ready: std::sync::Condvar,
+}
+
+#[cfg(target_os = "macos")]
+fn raw_extraction_inflight() -> &'static RawExtractionInFlightMap {
+    static INFLIGHT: OnceLock<RawExtractionInFlightMap> = OnceLock::new();
+    INFLIGHT.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(target_os = "macos")]
+struct InFlightGuard {
+    key: String,
+    slot: std::sync::Arc<InFlightRawExtraction>,
+    completed: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl InFlightGuard {
+    fn complete(mut self, value: Option<RawExtractedPair>) {
+        if let Ok(mut guard) = self.slot.state.lock() {
+            *guard = Some(value);
+        }
+        self.slot.ready.notify_all();
+        if let Ok(mut map) = raw_extraction_inflight().lock() {
+            map.remove(&self.key);
+        }
+        self.completed = true;
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            if let Ok(mut guard) = self.slot.state.lock() {
+                *guard = Some(None);
+            }
+            self.slot.ready.notify_all();
+            if let Ok(mut map) = raw_extraction_inflight().lock() {
+                map.remove(&self.key);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn raw_extracted_jpeg_cache() -> &'static Mutex<RawExtractedJpegCache> {
     static CACHE: OnceLock<Mutex<RawExtractedJpegCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(RawExtractedJpegCache::new()))
+}
+
+#[cfg(target_os = "macos")]
+fn extract_raw_embedded_jpeg_coalesced(
+    path_obj: &Path,
+    source_key: String,
+) -> Option<RawExtractedPair> {
+    if let Some(hit) = raw_extracted_jpeg_cache()
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.get(&source_key))
+    {
+        return Some(hit);
+    }
+
+    let (slot, is_leader) = {
+        let mut inflight = raw_extraction_inflight()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(existing) = inflight.get(&source_key) {
+            (std::sync::Arc::clone(existing), false)
+        } else {
+            let created = std::sync::Arc::new(InFlightRawExtraction {
+                state: Mutex::new(None),
+                ready: std::sync::Condvar::new(),
+            });
+            inflight.insert(source_key.clone(), std::sync::Arc::clone(&created));
+            (created, true)
+        }
+    };
+
+    if !is_leader {
+        let mut guard = slot.state.lock().unwrap_or_else(|error| error.into_inner());
+        while guard.is_none() {
+            guard = slot
+                .ready
+                .wait(guard)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+        return guard.as_ref().cloned().flatten();
+    }
+
+    let guard = InFlightGuard {
+        key: source_key.clone(),
+        slot,
+        completed: false,
+    };
+    let extracted = crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(path_obj)
+        .map(|preview| match raw_extracted_jpeg_cache().lock() {
+            Ok(mut cache) => cache.insert(source_key, preview.bytes, preview.orientation),
+            Err(_) => (std::sync::Arc::new(preview.bytes), preview.orientation),
+        });
+    guard.complete(extracted.clone());
+    extracted
 }
 
 /// Extract (and optionally orientation-correct/downscale) the embedded full-size
@@ -376,22 +487,11 @@ pub fn get_raw_embedded_jpeg_bytes_blocking(
         return Some(cached);
     }
 
-    // Reuse the recently extracted embedded JPEG in RAM so grid thumbnail (240px)
-    // and sharpness detection (1024px) never read the same RAW file off USB twice.
+    // Reuse the recently extracted embedded JPEG in RAM and coalesce concurrent
+    // requests so grid thumbnail, sharpness scan, and Quick Look never read the
+    // same 50MB+ RAW file off external USB storage twice.
     let source_key = format!("{}:{}:{}", path, metadata.len(), modified);
-    let cached_source = raw_extracted_jpeg_cache()
-        .lock()
-        .ok()
-        .and_then(|mut guard| guard.get(&source_key));
-    let extracted = match cached_source {
-        Some(pair) => Some(pair),
-        None => crate::raw_preview::extract_embedded_jpeg_with_orientation_from_path(path_obj).map(
-            |preview| match raw_extracted_jpeg_cache().lock() {
-                Ok(mut guard) => guard.insert(source_key, preview.bytes, preview.orientation),
-                Err(_) => (std::sync::Arc::new(preview.bytes), preview.orientation),
-            },
-        ),
-    };
+    let extracted = extract_raw_embedded_jpeg_coalesced(path_obj, source_key);
 
     if let Some((extracted, orientation)) = extracted.filter(|(bytes, _)| !bytes.is_empty()) {
         let final_bytes =

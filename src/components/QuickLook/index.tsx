@@ -80,6 +80,7 @@ import { RAW_IMAGE_EXTENSIONS } from "@/constants/fileTypes";
 import { isInteractiveKeyboardTarget, shouldIgnoreKeyboardCommand } from "@/lib/keyboardShortcuts";
 import { FINDER_TAG_PRESETS } from "@/lib/finderTags";
 import { extractHistogramFromImageElement, type PhotoHistogramData } from "@/lib/histogramAnalysis";
+import { computeHistogramFromUrlOffThread } from "@/lib/sharpnessWorker";
 import { DEFAULT_CULLING_STATE, type PhotoCullingState, type PhotoFlag } from "@/lib/photoCulling";
 import { fitQuickLookWindowToImage } from "@/lib/quickLookWindow";
 import {
@@ -2222,10 +2223,11 @@ export const QuickLook = memo(function QuickLook({
   }, [entryPath]);
 
   // Compute compact RGB histogram (and optional blown-highlight/crushed-shadow clipping mask)
-  // from the thumbnail URL asynchronously without blocking QuickLook zoom/pan interactions.
+  // with a short debounce and off-thread worker decoding so rapid arrow-key navigation stays 60fps.
   useEffect(() => {
     if (!entryPath || previewType !== "image") return;
     const controller = new AbortController();
+    const maxDim = showClippingOverlay ? 384 : 256;
     const url = buildFileThumbnailUrl(
       entryPath,
       entryModified,
@@ -2234,14 +2236,36 @@ export const QuickLook = memo(function QuickLook({
       true,
       false
     );
-    void loadHtmlImage(url, controller.signal)
-      .then((img) => {
+
+    const timer = window.setTimeout(() => {
+      const canUseWorkerDecode =
+        typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap === "function";
+
+      const run = async () => {
+        if (canUseWorkerDecode) {
+          try {
+            const offThread = await computeHistogramFromUrlOffThread(
+              url,
+              maxDim,
+              showClippingOverlay,
+              controller.signal
+            );
+            if (!controller.signal.aborted) {
+              setHistogramRecord({
+                path: entryPath,
+                histogram: offThread.histogram,
+                clippingMaskUrl: offThread.clippingMaskUrl,
+              });
+            }
+            return;
+          } catch {
+            if (controller.signal.aborted) return;
+          }
+        }
+
+        const img = await loadHtmlImage(url, controller.signal);
         if (controller.signal.aborted) return;
-        const extracted = extractHistogramFromImageElement(
-          img,
-          showClippingOverlay ? 384 : 256,
-          showClippingOverlay
-        );
+        const extracted = extractHistogramFromImageElement(img, maxDim, showClippingOverlay);
         if (extracted) {
           setHistogramRecord({
             path: entryPath,
@@ -2249,9 +2273,13 @@ export const QuickLook = memo(function QuickLook({
             clippingMaskUrl: extracted.clippingMaskUrl,
           });
         }
-      })
-      .catch(() => undefined);
+      };
+
+      void run().catch(() => undefined);
+    }, 80);
+
     return () => {
+      window.clearTimeout(timer);
       controller.abort();
     };
   }, [entryModified, entryPath, entrySize, previewType, showClippingOverlay]);

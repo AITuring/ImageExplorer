@@ -644,116 +644,157 @@ fn load_directory_entries(path: &str) -> Result<Vec<FileEntry>, String> {
     }
 
     let home_dir = dirs::home_dir();
-    let mut entries: Vec<FileEntry> = Vec::new();
 
-    match fs::read_dir(dir_path) {
-        Ok(read_dir) => {
-            for entry in read_dir.flatten() {
-                let file_path = entry.path();
+    fn build_directory_file_entry(entry: fs::DirEntry, home_dir: Option<&Path>) -> FileEntry {
+        let file_path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
 
-                let name = entry.file_name().to_string_lossy().to_string();
+        // Use symlink metadata so the UI can identify links instead of
+        // silently treating them as their target. DirEntry::metadata
+        // avoids the separate `is_dir` stat that previously doubled
+        // metadata I/O for every regular item on external volumes.
+        let metadata = entry
+            .metadata()
+            .ok()
+            .or_else(|| file_path.symlink_metadata().ok())
+            .or_else(|| fs::metadata(&file_path).ok());
 
-                // Use symlink metadata so the UI can identify links instead of
-                // silently treating them as their target. DirEntry::metadata
-                // avoids the separate `is_dir` stat that previously doubled
-                // metadata I/O for every regular item on external volumes.
-                let metadata = entry
-                    .metadata()
-                    .ok()
-                    .or_else(|| file_path.symlink_metadata().ok())
-                    .or_else(|| fs::metadata(&file_path).ok());
+        let is_symlink = metadata
+            .as_ref()
+            .map(|value| value.file_type().is_symlink())
+            .unwrap_or(false);
+        let is_dir = if is_symlink {
+            fs::metadata(&file_path)
+                .map(|value| value.is_dir())
+                .unwrap_or(false)
+        } else {
+            metadata
+                .as_ref()
+                .map(|value| value.is_dir())
+                .unwrap_or(false)
+        };
+        let symlink_target = if is_symlink {
+            fs::read_link(&file_path)
+                .ok()
+                .map(|target| target.to_string_lossy().to_string())
+        } else {
+            None
+        };
+        let package_type = package_type(&file_path, is_dir);
+        let (mode, uid, gid, file_attributes) = metadata
+            .as_ref()
+            .map(metadata_details)
+            .unwrap_or((None, None, None, None));
+        let is_hidden = is_hidden_entry(&name, metadata.as_ref());
 
-                let is_symlink = metadata
-                    .as_ref()
-                    .map(|value| value.file_type().is_symlink())
-                    .unwrap_or(false);
-                let is_dir = if is_symlink {
-                    fs::metadata(&file_path)
-                        .map(|value| value.is_dir())
-                        .unwrap_or(false)
-                } else {
-                    metadata
-                        .as_ref()
-                        .map(|value| value.is_dir())
-                        .unwrap_or(false)
-                };
-                let symlink_target = if is_symlink {
-                    fs::read_link(&file_path)
-                        .ok()
-                        .map(|target| target.to_string_lossy().to_string())
-                } else {
-                    None
-                };
-                let package_type = package_type(&file_path, is_dir);
-                let (mode, uid, gid, file_attributes) = metadata
-                    .as_ref()
-                    .map(metadata_details)
-                    .unwrap_or((None, None, None, None));
-                let is_hidden = is_hidden_entry(&name, metadata.as_ref());
+        let size = if is_dir {
+            0
+        } else {
+            metadata.as_ref().map(|m| m.len()).unwrap_or(0)
+        };
 
-                let size = if is_dir {
-                    0
-                } else {
-                    metadata.as_ref().map(|m| m.len()).unwrap_or(0)
-                };
+        let modified = system_time_seconds(metadata.as_ref().map(|value| value.modified()));
+        let created = system_time_seconds(metadata.as_ref().map(|value| value.created()));
+        let accessed = system_time_seconds(metadata.as_ref().map(|value| value.accessed()));
 
-                let modified = system_time_seconds(metadata.as_ref().map(|value| value.modified()));
-                let created = system_time_seconds(metadata.as_ref().map(|value| value.created()));
-                let accessed = system_time_seconds(metadata.as_ref().map(|value| value.accessed()));
+        let extension = if is_dir {
+            None
+        } else {
+            file_path
+                .extension()
+                .map(|e| e.to_string_lossy().to_string())
+        };
 
-                let extension = if is_dir {
-                    None
-                } else {
-                    file_path
-                        .extension()
-                        .map(|e| e.to_string_lossy().to_string())
-                };
+        // Check if file is readonly (no write permission)
+        let mut readonly = metadata
+            .as_ref()
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(false);
 
-                // Check if file is readonly (no write permission)
-                let mut readonly = metadata
-                    .as_ref()
-                    .map(|m| m.permissions().readonly())
-                    .unwrap_or(false);
-
-                // macOS 系统保护目录检测
-                if !readonly {
-                    readonly =
-                        path_utils::is_protected_path_with_home(&file_path, home_dir.as_deref());
-                }
-
-                let is_locked = metadata.as_ref().map(is_locked_metadata).unwrap_or(false);
-                let tags = read_file_tags(&file_path);
-
-                entries.push(FileEntry {
-                    name,
-                    path: file_path.to_string_lossy().to_string(),
-                    is_dir,
-                    size,
-                    modified,
-                    extension,
-                    readonly,
-                    is_locked,
-                    is_hidden,
-                    is_symlink,
-                    symlink_target,
-                    is_alias: is_alias_entry(&file_path),
-                    alias_target: None,
-                    is_package: package_type.is_some(),
-                    package_type,
-                    created,
-                    accessed,
-                    mode,
-                    uid,
-                    gid,
-                    owner_name: None,
-                    group_name: None,
-                    file_attributes,
-                    tags,
-                });
-            }
+        // macOS 系统保护目录检测
+        if !readonly {
+            readonly = path_utils::is_protected_path_with_home(&file_path, home_dir);
         }
-        Err(e) => return Err(format!("Failed to read directory: {}", e)),
+
+        let is_locked = metadata.as_ref().map(is_locked_metadata).unwrap_or(false);
+        let tags = read_file_tags(&file_path);
+
+        FileEntry {
+            name,
+            path: file_path.to_string_lossy().to_string(),
+            is_dir,
+            size,
+            modified,
+            extension,
+            readonly,
+            is_locked,
+            is_hidden,
+            is_symlink,
+            symlink_target,
+            is_alias: is_alias_entry(&file_path),
+            alias_target: None,
+            is_package: package_type.is_some(),
+            package_type,
+            created,
+            accessed,
+            mode,
+            uid,
+            gid,
+            owner_name: None,
+            group_name: None,
+            file_attributes,
+            tags,
+        }
     }
+
+    let raw_entries: Vec<fs::DirEntry> = match fs::read_dir(dir_path) {
+        Ok(read_dir) => read_dir.flatten().collect(),
+        Err(e) => return Err(format!("Failed to read directory: {}", e)),
+    };
+
+    let home_ref = home_dir.as_deref();
+    let mut entries: Vec<FileEntry> = if raw_entries.len() < 64 {
+        raw_entries
+            .into_iter()
+            .map(|entry| build_directory_file_entry(entry, home_ref))
+            .collect()
+    } else {
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 6);
+        let chunk_size = raw_entries.len().div_ceil(worker_count);
+        let mut chunks: Vec<Vec<fs::DirEntry>> = Vec::with_capacity(worker_count);
+        let mut iter = raw_entries.into_iter();
+        loop {
+            let chunk: Vec<fs::DirEntry> = iter.by_ref().take(chunk_size).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            chunks.push(chunk);
+        }
+
+        let mut merged = Vec::new();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunks
+                .into_iter()
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .into_iter()
+                            .map(|entry| build_directory_file_entry(entry, home_ref))
+                            .collect::<Vec<FileEntry>>()
+                    })
+                })
+                .collect();
+            for handle in handles {
+                if let Ok(mut part) = handle.join() {
+                    merged.append(&mut part);
+                }
+            }
+        });
+        merged
+    };
 
     /// Zero-allocation natural numeric case-insensitive comparator matching macOS
     /// Finder (`IMG_2.jpg` sorts before `IMG_10.jpg`).
@@ -2247,6 +2288,63 @@ pub async fn read_image_metadata(path: String) -> Result<Option<ImageMetadata>, 
     tauri::async_runtime::spawn_blocking(move || read_image_metadata_blocking(path))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_image_metadata_batch(
+    paths: Vec<String>,
+) -> Result<Vec<(String, Option<ImageMetadata>)>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let total = paths.len();
+        if total <= 2 {
+            return paths
+                .into_iter()
+                .map(|path| {
+                    let meta = read_image_metadata_blocking(path.clone()).ok().flatten();
+                    (path, meta)
+                })
+                .collect::<Vec<_>>();
+        }
+
+        let worker_count = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 6)
+            .min(total);
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let results: std::sync::Mutex<Vec<(usize, String, Option<ImageMetadata>)>> =
+            std::sync::Mutex::new(Vec::with_capacity(total));
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| loop {
+                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    let path = paths[idx].clone();
+                    let meta = read_image_metadata_blocking(path.clone()).ok().flatten();
+                    if let Ok(mut guard) = results.lock() {
+                        guard.push((idx, path, meta));
+                    }
+                });
+            }
+        });
+
+        let mut collected = results
+            .into_inner()
+            .unwrap_or_else(|error| error.into_inner());
+        collected.sort_by_key(|(idx, _, _)| *idx);
+        collected
+            .into_iter()
+            .map(|(_, path, meta)| (path, meta))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "macos")]

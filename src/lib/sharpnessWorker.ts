@@ -1,7 +1,9 @@
 import type { SharpnessMaskResult } from "@/lib/sharpnessAnalysis";
+import type { PhotoHistogramData } from "@/lib/histogramAnalysis";
 
 interface SharpnessWorkerSuccess {
   ok: true;
+  kind?: "sharpness";
   width: number;
   height: number;
   rgba: ArrayBuffer | null;
@@ -9,12 +11,29 @@ interface SharpnessWorkerSuccess {
   highlightedRatio: number;
 }
 
+interface HistogramWorkerSuccess {
+  ok: true;
+  kind: "histogram";
+  width: number;
+  height: number;
+  r: ArrayBuffer;
+  g: ArrayBuffer;
+  b: ArrayBuffer;
+  luma: ArrayBuffer;
+  totalPixels: number;
+  highlightClipRatio: number;
+  shadowClipRatio: number;
+  scalePeak: number;
+  clippingRgba: ArrayBuffer | null;
+}
+
 interface SharpnessWorkerFailure {
   ok: false;
   message: string;
 }
 
-type SharpnessWorkerResponse = SharpnessWorkerSuccess | SharpnessWorkerFailure;
+type SharpnessWorkerResponse =
+  SharpnessWorkerSuccess | HistogramWorkerSuccess | SharpnessWorkerFailure;
 
 const MAX_IDLE_WORKERS = 3;
 const idleWorkers: Worker[] = [];
@@ -43,13 +62,13 @@ function abortError() {
   return new DOMException("Sharpness analysis was cancelled", "AbortError");
 }
 
-function runSharpnessWorker(
-  pixels: Uint8ClampedArray,
-  width: number,
-  height: number,
+function postWorkerTask<T>(
+  message: unknown,
+  transfer: Transferable[],
   signal: AbortSignal,
-  verdictOnly: boolean
-): Promise<SharpnessMaskResult> {
+  timeoutMs: number,
+  parse: (response: SharpnessWorkerSuccess | HistogramWorkerSuccess) => T
+): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError());
 
   if (typeof Worker === "undefined") {
@@ -78,7 +97,7 @@ function runSharpnessWorker(
     const handleAbort = () => finish(false, () => reject(abortError()));
     timer = window.setTimeout(
       () => finish(false, () => reject(new Error("Sharpness worker timed out"))),
-      12_000
+      timeoutMs
     );
 
     worker.onmessage = (event: MessageEvent<SharpnessWorkerResponse>) => {
@@ -87,31 +106,49 @@ function runSharpnessWorker(
         finish(true, () => reject(new Error(response.message)));
         return;
       }
-
-      finish(true, () =>
-        resolve({
-          width: response.width,
-          height: response.height,
-          rgba: response.rgba ? new Uint8ClampedArray(response.rgba) : new Uint8ClampedArray(0),
-          highlightedPixels: response.highlightedPixels,
-          highlightedRatio: response.highlightedRatio,
-        })
-      );
+      finish(true, () => resolve(parse(response)));
     };
     worker.onerror = (event) => {
       finish(false, () => reject(new Error(event.message || "Sharpness worker failed")));
     };
     signal.addEventListener("abort", handleAbort, { once: true });
 
-    const pixelBuffer = pixels.buffer as ArrayBuffer;
     try {
-      worker.postMessage({ pixels: pixelBuffer, width, height, verdictOnly }, [pixelBuffer]);
+      worker.postMessage(message, transfer);
     } catch (error) {
       finish(false, () =>
         reject(error instanceof Error ? error : new Error("Sharpness worker failed"))
       );
     }
   });
+}
+
+function runSharpnessWorker(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  signal: AbortSignal,
+  verdictOnly: boolean
+): Promise<SharpnessMaskResult> {
+  const pixelBuffer = pixels.buffer as ArrayBuffer;
+  return postWorkerTask(
+    { type: "pixels", pixels: pixelBuffer, width, height, verdictOnly },
+    [pixelBuffer],
+    signal,
+    12_000,
+    (response) => {
+      if (response.kind === "histogram") {
+        throw new Error("Unexpected histogram response");
+      }
+      return {
+        width: response.width,
+        height: response.height,
+        rgba: response.rgba ? new Uint8ClampedArray(response.rgba) : new Uint8ClampedArray(0),
+        highlightedPixels: response.highlightedPixels,
+        highlightedRatio: response.highlightedRatio,
+      };
+    }
+  );
 }
 
 /**
@@ -137,4 +174,85 @@ export async function computeSharpnessVerdictOffThread(
 ): Promise<boolean> {
   const result = await runSharpnessWorker(pixels, width, height, signal, true);
   return result.highlightedPixels > 0;
+}
+
+/**
+ * Fetches, decodes, downscales on an OffscreenCanvas, and scores sharpness
+ * entirely inside the worker thread so the UI main thread performs zero
+ * Image decoding or Canvas GPU->CPU readbacks during background folder scans.
+ */
+export async function computeSharpnessVerdictFromUrlOffThread(
+  url: string,
+  maxEdge: number,
+  signal: AbortSignal
+): Promise<boolean> {
+  const result = await postWorkerTask(
+    { type: "url-verdict", url, maxEdge },
+    [],
+    signal,
+    15_000,
+    (response) => {
+      if (response.kind === "histogram") {
+        throw new Error("Unexpected histogram response");
+      }
+      return response.highlightedPixels > 0;
+    }
+  );
+  return result;
+}
+
+export interface OffThreadHistogramResult {
+  histogram: PhotoHistogramData;
+  clippingMaskUrl: string | null;
+}
+
+function rgbaBufferToDataUrl(rgba: ArrayBuffer, width: number, height: number): string | null {
+  if (typeof document === "undefined" || width <= 0 || height <= 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const imageData = ctx.createImageData(width, height);
+  imageData.data.set(new Uint8ClampedArray(rgba));
+  ctx.putImageData(imageData, 0, 0);
+  return canvas.toDataURL("image/png");
+}
+
+/**
+ * Computes Quick Look's RGB histogram (and optional highlight/shadow clipping
+ * mask) off the main thread using the pooled image-analysis worker.
+ */
+export function computeHistogramFromUrlOffThread(
+  url: string,
+  maxDim: number,
+  includeClippingMask: boolean,
+  signal: AbortSignal
+): Promise<OffThreadHistogramResult> {
+  return postWorkerTask(
+    { type: "url-histogram", url, maxDim, includeClippingMask },
+    [],
+    signal,
+    12_000,
+    (response) => {
+      if (response.kind !== "histogram") {
+        throw new Error("Unexpected sharpness response");
+      }
+      return {
+        histogram: {
+          r: new Uint32Array(response.r),
+          g: new Uint32Array(response.g),
+          b: new Uint32Array(response.b),
+          luma: new Uint32Array(response.luma),
+          totalPixels: response.totalPixels,
+          highlightClipRatio: response.highlightClipRatio,
+          shadowClipRatio: response.shadowClipRatio,
+          scalePeak: response.scalePeak,
+        },
+        clippingMaskUrl: response.clippingRgba
+          ? rgbaBufferToDataUrl(response.clippingRgba, response.width, response.height)
+          : null,
+      };
+    }
+  );
 }
