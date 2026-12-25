@@ -136,7 +136,7 @@ type GridRenderRow =
 /** 网格项最小宽度 */
 const GRID_ITEM_MIN_WIDTH = 132;
 /** 网格间距 */
-const GRID_GAP = 12;
+const GRID_GAP = 20;
 
 interface FileListProps {
   currentPath: string;
@@ -1071,16 +1071,18 @@ export function FileList({
     return null;
   }, []);
 
-  const gridItemWidth = Math.max(GRID_ITEM_MIN_WIDTH, iconSize + 16);
-  const photoGridRowHeight = Math.max(212, iconSize + 104);
+  const gridItemWidth = Math.max(GRID_ITEM_MIN_WIDTH, iconSize + 20);
+  const gridSlotHeight = Math.max(80, Math.round(iconSize - 24));
+  // Compact 2-line Finder filename + 2-line EXIF keeps mixed folder/photo rows visually balanced.
+  const photoGridRowHeight = Math.max(188, gridSlotHeight + 92);
   // Reserve enough height for 2-line Finder-style folder labels without vertical clipping.
-  const folderGridRowHeight = Math.max(GRID_ROW_HEIGHT + 16, Math.round(iconSize * 0.65) + 56);
+  const folderGridRowHeight = Math.max(GRID_ROW_HEIGHT + 16, gridSlotHeight + 60);
 
   // 计算网格每行列数（绑定到实际挂载的滚动容器节点，避免初始 loading 阶段跳过 ResizeObserver 导致列数卡死）
   const updateGridColumns = useCallback(() => {
     const el = gridScrollEl ?? gridScrollRef.current;
     if (!el || el.clientWidth <= 0) return;
-    const containerWidth = Math.max(0, el.clientWidth - 16); // p-2 padding
+    const containerWidth = Math.max(0, el.clientWidth - 32); // px-4 horizontal padding
     const nextColumns = Math.max(
       1,
       Math.floor((containerWidth + GRID_GAP) / (gridItemWidth + GRID_GAP))
@@ -2424,7 +2426,7 @@ export function FileList({
                         }}
                       >
                         <div
-                          className="grid gap-3 p-2"
+                          className="grid gap-x-5 gap-y-3 px-4 py-2"
                           style={{
                             gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
                           }}

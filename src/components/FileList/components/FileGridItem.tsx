@@ -21,6 +21,47 @@ import {
 import { FinderTagDots } from "@/components/FinderTagDots";
 import { Input } from "@/components/ui/input";
 
+function visualCharUnits(codePoint: number): number {
+  return codePoint > 0x2e7f ? 2 : 1;
+}
+
+/**
+ * Finder-style middle truncation preserving both the prefix (dynasty/date/title)
+ * and suffix (sequence number + extension) across a 2-line centered label.
+ */
+function formatFinderMiddleEllipsis(name: string, maxUnits: number): string {
+  const chars = Array.from(name);
+  let totalUnits = 0;
+  for (const ch of chars) {
+    totalUnits += visualCharUnits(ch.codePointAt(0) ?? 0);
+  }
+  if (totalUnits <= maxUnits) return name;
+
+  const tailBudget = Math.max(8, Math.min(14, Math.floor(maxUnits * 0.36)));
+  const headBudget = Math.max(8, maxUnits - tailBudget - 1);
+
+  let headUnits = 0;
+  let headEnd = 0;
+  while (headEnd < chars.length) {
+    const nextUnits = visualCharUnits(chars[headEnd].codePointAt(0) ?? 0);
+    if (headUnits + nextUnits > headBudget) break;
+    headUnits += nextUnits;
+    headEnd += 1;
+  }
+
+  let tailUnits = 0;
+  let tailStart = chars.length;
+  while (tailStart > headEnd) {
+    const nextUnits = visualCharUnits(chars[tailStart - 1].codePointAt(0) ?? 0);
+    if (tailUnits + nextUnits > tailBudget) break;
+    tailUnits += nextUnits;
+    tailStart -= 1;
+  }
+
+  if (tailStart <= headEnd) return name;
+  return `${chars.slice(0, headEnd).join("")}…${chars.slice(tailStart).join("")}`;
+}
+
 interface FileGridItemProps {
   entry: FileEntry;
   index?: number;
@@ -106,8 +147,10 @@ export const FileGridItem = memo(function FileGridItem({
   );
   const thumbnailSlotSize = Math.max(80, Math.round(iconSize - 24));
   const thumbnailSize = entry.is_dir
-    ? Math.max(64, Math.round(thumbnailSlotSize * 0.82))
+    ? Math.max(72, Math.round(thumbnailSlotSize * 0.88))
     : thumbnailSlotSize;
+  const labelMaxUnits = Math.max(26, Math.round((iconSize + 28) / 3.8));
+  const displayName = formatFinderMiddleEllipsis(entry.name, labelMaxUnits);
   const cameraAfRegions = getCameraAfRegions(cameraAfMetadata);
   const focusRegions =
     cameraAfRegions ??
@@ -131,11 +174,7 @@ export const FileGridItem = memo(function FileGridItem({
   return (
     <div
       data-selected={isSelected}
-      className={`finder-grid-item group flex h-full cursor-default flex-col items-center rounded-md p-2 transition-colors ${
-        isSelected
-          ? "bg-accent/80 ring-primary/20 ring-1"
-          : "hover:bg-accent/60 hover:ring-border/60 ring-1 ring-transparent"
-      } ${isFocused ? "outline-primary outline outline-1 outline-offset-[-1px]" : ""} ${
+      className={`finder-grid-item group flex h-full cursor-default flex-col items-center rounded-md px-1.5 py-1 transition-colors ${
         isExpandedGroupMember ? "border-primary/40 bg-primary/[0.03] border border-dashed" : ""
       } ${cullingState?.flag === "reject" ? "opacity-55" : ""}`}
       style={!isSelected && photoGroupColor ? { backgroundColor: photoGroupColor } : undefined}
@@ -148,95 +187,114 @@ export const FileGridItem = memo(function FileGridItem({
         else onDoubleClick?.();
       }}
     >
+      {/* Finder-style bottom-aligned thumbnail baseline: folders, portrait, and landscape all rest on one shared line */}
       <div
-        className="relative mb-1 flex max-w-full items-center justify-center overflow-hidden"
+        className="mb-1.5 flex max-w-full items-end justify-center"
         style={{ width: thumbnailSlotSize, height: thumbnailSlotSize }}
       >
-        <FileThumbnail
-          entry={entry}
-          size={thumbnailSize}
-          isScrolling={isScrolling}
-          isInViewport={isInViewport}
-          className={
+        <div
+          className={`relative inline-flex max-h-full max-w-full items-end justify-center rounded-[6px] p-1 transition-colors ${
+            isSelected
+              ? "bg-foreground/10 ring-foreground/15 ring-1 dark:bg-white/15 dark:ring-white/20"
+              : "group-hover:bg-foreground/[0.04] dark:group-hover:bg-white/[0.06]"
+          } ${isFocused ? "ring-primary/60 ring-1" : ""}`}
+          style={
             entry.is_dir
-              ? "h-[82%] w-[82%] rounded-md object-contain"
-              : "h-full w-full rounded-md object-contain"
+              ? { width: thumbnailSize + 8, height: thumbnailSize + 8 }
+              : { maxWidth: thumbnailSlotSize, maxHeight: thumbnailSlotSize }
           }
-          fallbackClassName={
-            entry.is_dir ? "h-16 w-16 text-blue-500" : "text-muted-foreground h-16 w-16"
-          }
-        />
-        {pairedBadge &&
-          (onTogglePairExpand ? (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-expanded={isPairExpanded}
-              title={
-                isPairExpanded
-                  ? t("file_list.collapse_group_hint")
-                  : t("file_list.expand_group_hint")
-              }
-              onClick={(e) => {
-                e.stopPropagation();
-                onTogglePairExpand(entry);
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              className="bg-background/90 text-foreground border-border/60 hover:bg-primary/15 hover:text-primary hover:border-primary/40 absolute top-1 right-1 z-10 inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm transition-colors"
-            >
-              {isPairExpanded ? (
-                <ChevronDown className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>{pairedBadge}</span>
-            </button>
-          ) : (
-            <span className="bg-background/85 text-foreground border-border/60 pointer-events-none absolute top-1 right-1 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm">
-              {pairedBadge}
-            </span>
-          ))}
-        {cullingState?.flag === "pick" && (
-          <span
-            className="pointer-events-none absolute top-1 left-1 inline-flex items-center rounded bg-emerald-600/90 p-0.5 text-white shadow-sm"
-            title={t("file_list.culling.pick")}
-          >
-            <Check className="h-3 w-3" aria-hidden="true" />
-          </span>
-        )}
-        {cullingState?.flag === "reject" && (
-          <span
-            className="pointer-events-none absolute top-1 left-1 inline-flex items-center rounded bg-red-600/90 p-0.5 text-white shadow-sm"
-            title={t("file_list.culling.reject")}
-          >
-            <XCircle className="h-3 w-3" aria-hidden="true" />
-          </span>
-        )}
-        {cullingState && cullingState.rating > 0 && (
-          <span
-            className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 text-[9px] text-amber-400 backdrop-blur-sm"
-            title={`${cullingState.rating}★`}
-          >
-            {Array.from({ length: cullingState.rating }).map((_, idx) => (
-              <Star key={idx} className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+        >
+          <FileThumbnail
+            entry={entry}
+            size={thumbnailSize}
+            isScrolling={isScrolling}
+            isInViewport={isInViewport}
+            className={
+              entry.is_dir
+                ? "h-full w-full object-contain object-bottom"
+                : "h-auto max-h-full w-auto max-w-full rounded-[4px] object-contain object-bottom shadow-[0_1px_4px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:ring-white/10"
+            }
+            fallbackClassName={
+              entry.is_dir ? "h-[86%] w-[86%] text-blue-500" : "text-muted-foreground h-14 w-14"
+            }
+          />
+          {pairedBadge &&
+            (onTogglePairExpand ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-expanded={isPairExpanded}
+                title={
+                  isPairExpanded
+                    ? t("file_list.collapse_group_hint")
+                    : t("file_list.expand_group_hint")
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePairExpand(entry);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className="bg-background/90 text-foreground border-border/60 hover:bg-primary/15 hover:text-primary hover:border-primary/40 absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm transition-colors"
+              >
+                {isPairExpanded ? (
+                  <ChevronDown className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{pairedBadge}</span>
+              </button>
+            ) : (
+              <span className="bg-background/85 text-foreground border-border/60 pointer-events-none absolute top-1.5 right-1.5 rounded border px-1 py-0.5 text-[9px] font-semibold backdrop-blur-sm">
+                {pairedBadge}
+              </span>
             ))}
-          </span>
-        )}
-        {photoAnalysis &&
-          focusRegions.map((region) => (
-            <FocusRegionOverlay
-              key={`${region.x}-${region.y}-${region.width}-${region.height}`}
-              variant={focusOverlayVariant}
-              showCenterPoint={cameraAfRegions !== null && !cameraAfMetadata?.exact}
-              position={getContainedFocusRegionPosition({
-                region,
-                containerWidth: thumbnailSize,
-                containerHeight: thumbnailSize,
-                imageWidth: photoAnalysis.imageWidth,
-                imageHeight: photoAnalysis.imageHeight,
-              })}
-            />
-          ))}
+          {cullingState?.flag === "pick" && (
+            <span
+              className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center rounded bg-emerald-600/90 p-0.5 text-white shadow-sm"
+              title={t("file_list.culling.pick")}
+            >
+              <Check className="h-3 w-3" aria-hidden="true" />
+            </span>
+          )}
+          {cullingState?.flag === "reject" && (
+            <span
+              className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center rounded bg-red-600/90 p-0.5 text-white shadow-sm"
+              title={t("file_list.culling.reject")}
+            >
+              <XCircle className="h-3 w-3" aria-hidden="true" />
+            </span>
+          )}
+          {cullingState && cullingState.rating > 0 && (
+            <span
+              className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 text-[9px] text-amber-400 backdrop-blur-sm"
+              title={`${cullingState.rating}★`}
+            >
+              {Array.from({ length: cullingState.rating }).map((_, idx) => (
+                <Star key={idx} className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+              ))}
+            </span>
+          )}
+          {canAnalyzeSharpness && (
+            <span className="pointer-events-none absolute right-1.5 bottom-1.5">
+              <SharpnessBadge verdict={visibleSharpness} overlay />
+            </span>
+          )}
+          {photoAnalysis &&
+            focusRegions.map((region) => (
+              <FocusRegionOverlay
+                key={`${region.x}-${region.y}-${region.width}-${region.height}`}
+                variant={focusOverlayVariant}
+                showCenterPoint={cameraAfRegions !== null && !cameraAfMetadata?.exact}
+                position={getContainedFocusRegionPosition({
+                  region,
+                  containerWidth: thumbnailSize,
+                  containerHeight: thumbnailSize,
+                  imageWidth: photoAnalysis.imageWidth,
+                  imageHeight: photoAnalysis.imageHeight,
+                })}
+              />
+            ))}
+        </div>
       </div>
       {isEditing ? (
         <Input
@@ -275,25 +333,22 @@ export const FileGridItem = memo(function FileGridItem({
             }
           }}
         >
-          <div
-            className={`flex w-full min-w-0 justify-center gap-1 ${
-              entry.is_dir ? "items-start" : "items-center"
-            }`}
-          >
+          <div className="flex w-full min-w-0 items-start justify-center gap-1">
             <FinderTagDots tags={entry.tags} />
             <span
-              className={`min-w-0 rounded px-0.5 text-xs font-medium ${
-                entry.is_dir ? "line-clamp-2 leading-snug break-words" : "truncate"
-              } ${isSelected ? "bg-primary/10" : ""}`}
+              className={`line-clamp-2 min-w-0 rounded-[4px] px-1.5 py-0.5 text-xs leading-[1.3] font-medium break-words transition-colors ${
+                isSelected
+                  ? "bg-[#0066FF] text-white shadow-[0_1px_2px_rgba(0,102,255,0.28)]"
+                  : "group-hover:bg-accent/50"
+              }`}
               title={entry.name}
             >
-              {entry.name}
+              {displayName}
             </span>
-            {canAnalyzeSharpness && <SharpnessBadge verdict={visibleSharpness} />}
           </div>
           {cameraAfRegions === null && photoAnalysis?.focusAnalysis.kind === "full-frame" && (
             <div
-              className="mt-1 max-w-full truncate px-1 text-[9px] leading-3 text-cyan-700/80 dark:text-cyan-200/80"
+              className="mt-0.5 max-w-full truncate px-1 text-[9px] leading-3 text-cyan-700/80 dark:text-cyan-200/80"
               title={t("common.quick_look.focus_full_frame")}
               aria-label={t("common.quick_look.focus_full_frame")}
             >
@@ -303,7 +358,7 @@ export const FileGridItem = memo(function FileGridItem({
           {cameraAfMetadata?.source === "camera-maker-note" &&
             cameraAfMetadata.regions.length > 0 && (
               <div
-                className="mt-1 max-w-full truncate px-1 text-[9px] leading-3 text-cyan-700/90 dark:text-cyan-200/90"
+                className="mt-0.5 max-w-full truncate px-1 text-[9px] leading-3 text-cyan-700/90 dark:text-cyan-200/90"
                 title={cameraAfMetadata.note ?? t("common.quick_look.focus_camera_af")}
                 aria-label={t("common.quick_look.focus_camera_af")}
               >
@@ -311,24 +366,16 @@ export const FileGridItem = memo(function FileGridItem({
               </div>
             )}
           {metadataSummary && (
-            <div className="text-muted-foreground mt-1 w-full space-y-0.5 px-1 text-[11px] leading-4 tabular-nums">
+            <div className="text-muted-foreground/85 mt-0.5 w-full space-y-0.5 px-0.5 text-[10px] leading-3.5 tabular-nums">
               {metadataSummary.dimensions && (
                 <div className="truncate whitespace-nowrap" title={metadataSummary.dimensions}>
                   {metadataSummary.dimensions}
                 </div>
               )}
               {metadataSummary.exposure.length > 0 && (
-                <>
-                  <div
-                    className="truncate"
-                    title={metadataSummary.exposure.slice(0, 3).join(" · ")}
-                  >
-                    {metadataSummary.exposure.slice(0, 3).join(" · ")}
-                  </div>
-                  {metadataSummary.exposure[3] && (
-                    <div className="truncate">{metadataSummary.exposure[3]}</div>
-                  )}
-                </>
+                <div className="truncate" title={metadataSummary.exposure.join(" · ")}>
+                  {metadataSummary.exposure.join(" · ")}
+                </div>
               )}
             </div>
           )}
